@@ -15,7 +15,7 @@ export function compare(item, base, rate = 60) {
     const set = new Set(base);
     for (const other of recipesMaking(item)) set.delete(other.id);
     set.add(r.id);
-    const res = plan({ targets: [{ item, rate }], recipes: set });
+    const res = plan({ targets: [{ item, rate }], without: [item], recipes: set });
     if (res.status !== "ok") { rows.push({ recipe: r, ok: false, message: res.message }); continue; }
     const raw = res.raw.filter((x) => x.kind === "raw");
     rows.push({

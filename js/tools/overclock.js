@@ -15,7 +15,7 @@ export default {
   blurb: "For one recipe: how many machines at what clock reach a target rate, how many Power Shards and Somersloops that takes, and the power each layout draws.",
   mount(view) {
     const st = load(KEY, { item: "Motor", recipe: "Motor", target: 30, sloops: 0, clock: 100 });
-    const out = h("div", { class: "stack" });
+    const out = h("div", { class: "stack", "data-results": "" });
     const one = h("div", { class: "stack" });
     const pickBox = h("div", { class: "pick" });
     const sloopBox = h("div");
@@ -61,7 +61,7 @@ export default {
       const m = machineAt(r, st.clock / 100, st.sloops);
       one.append(fold("One machine at a set clock", wasOpen ?? st.clock !== 100, "clock " + fmt(st.clock) + "%",
         num("Clock speed", st.clock, (v) => { st.clock = Math.min(250, Math.max(1, v ?? 100)); persist(); run(); }, { unit: "%", min: 1, max: 250, step: "any" }),
-        h("div", { class: "stats" },
+        h("div", { class: "stats", "data-results": "" },
           stat(mw(m.power), "power", true),
           stat(String(shardsFor(m.clock)), "Power Shards"),
           ...m.out.map(([i, n]) => stat(fmt(n, 3), itemName(i) + " " + unit(i)))),
@@ -76,7 +76,7 @@ export default {
           num("Target", st.target, (v) => { st.target = v || 0; persist(); run(); }, { unit: "/min" }),
           sloopBox,
           h("p", { class: "sd-hint tiny", text: `Clock range 1–${pct(MAX_CLOCK, 0)}. Each Power Shard adds 50% above 100%. Power grows with clock^1.32: double speed costs 2.5× the power.` })),
-        h("section", { class: "card tune" }, one)),
+        h("section", { class: "card tune", "data-sum": "" }, one)),
       out));
     drawPick();
     run();

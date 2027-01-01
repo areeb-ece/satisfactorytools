@@ -412,3 +412,38 @@ test("compare: every iron ingot recipe, per ingot", () => {
   assert.equal(rows.length, 5);
   assert.ok(rows.every((r) => r.ok));
 });
+
+test("power: only the three swinging machines use a recipe's own power", () => {
+  const swings = new Set(["HadronCollider", "Converter", "QuantumEncoder"]);
+  for (const r of G.recipes) {
+    assert.ok(G.basePower(r) > 0, `${r.name} draws power`);
+    assert.equal(!!r.pw, swings.has(r.b), `${r.name} in ${r.b}`);
+  }
+  assert.equal(G.basePower(R.SingularityCell), 55); // Manufacturer
+  assert.equal(G.basePower(R.SpaceElevatorPart_11), 55); // Ballistic Warp Drive, Manufacturer
+  assert.equal(G.basePower(R.SpaceElevatorPart_10), 75); // Biochemical Sculptor, Blender
+});
+
+test("clocks: nothing is told to run below the game's 1%", () => {
+  const L = plan({ targets: [{ item: "IronPlate", rate: 0.05 }], recipes: G.defaultRecipes() }).lines;
+  assert.ok(L.length && L.every((l) => l.clock === 0.01 && l.built === 1));
+  near(L.find((l) => l.recipe.id === "IronPlate").power, G.machinePower(4, 0.01));
+  near(L.find((l) => l.recipe.id === "IronPlate").out[0][1], 0.05); // what the plan needs is unchanged
+  const half = plan({ targets: [{ item: "IronPlate", rate: 10 }], recipes: G.defaultRecipes() }).lines;
+  near(half.find((l) => l.recipe.id === "IronPlate").clock, 0.5);
+  const one = layouts(R.IronPlate, "IronPlate", 0.05);
+  assert.deepEqual(one.map((o) => [o.n, o.clock]), [[1, 0.01]]);
+  assert.equal(fillLast(R.IronPlate, "IronPlate", 20.05).lastClock, 0.01);
+  assert.equal(minersFor("MinerMk2", "normal", 0.5).clock, 0.01);
+  assert.ok(forTarget(1).every((o) => o.clock >= 0.01));
+});
+
+test("compare: a raw resource is made by the recipe, not dug up", () => {
+  const rows = compare("OreIron", G.defaultRecipes(), 10);
+  assert.ok(rows.length);
+  for (const r of rows.filter((x) => x.ok)) {
+    assert.ok(r.machines > 0 && r.power > 0, r.recipe.name);
+    assert.ok(!r.raw.OreIron, `${r.recipe.name} doesn't use the ore it makes`);
+  }
+  assert.ok(rows.some((r) => r.ok));
+});

@@ -48,7 +48,9 @@ for (const r of Object.values(raw.recipes)) {
     b: short(b),
   };
   // Particle Accelerator, Converter and Quantum Encoder recipes swing between two values.
-  if (r.isVariablePower) rec.pw = [r.minPower, r.maxPower];
+  // The dataset also marks a few recipes of fixed-power machines (Singularity Cell as 0–0 MW),
+  // where the game uses the machine's own power.
+  if (r.isVariablePower && !raw.buildings[b].metadata.powerConsumption) rec.pw = [r.minPower, r.maxPower];
   recipes.push(rec);
 }
 recipes.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));

@@ -17,7 +17,7 @@ export default {
   mount(view) {
     const st = load(KEY, { list: [{ item: "ModularFrameHeavy", rate: 2 }, { item: "Computer", rate: 2.5 }], printed: 0, progress: 0 });
     const persist = () => save(KEY, st);
-    const out = h("div", { class: "stack" });
+    const out = h("div", { class: "stack", "data-results": "" });
     const q = h("input", { class: "sd-input sd-small ctl", type: "search", placeholder: "Filter by name…", "aria-label": "Filter the points list" });
     const rank = h("div");
     function run() {
