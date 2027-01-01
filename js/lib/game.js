@@ -11,6 +11,9 @@ export const recipeById = Object.fromEntries(D.recipes.map((r) => [r.id, r]));
 // exponent is log2(2.5). Generators scale linearly instead.
 export const POWER_EXP = Math.log2(2.5);
 export const MAX_CLOCK = 2.5; // 250% with three Power Shards
+export const MIN_CLOCK = 0.01; // the lowest the game lets you set
+/** The clock to set for a load: a smaller one than the game allows runs at 1% and idles between. */
+export const settable = (clock) => Math.max(MIN_CLOCK, clock);
 export const PURITY = { impure: 0.5, normal: 1, pure: 2 };
 
 // Belts and lifts in items/min, pipes in m³/min (1.0).

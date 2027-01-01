@@ -1,5 +1,5 @@
 // Power plant planner.
-import { h, clear, load, save, num, seg, select, stat, table, card, toolHead, fold } from "../ui.js";
+import { h, clear, load, save, num, seg, select, stat, table, card, toolHead, fold, markStale } from "../ui.js";
 import { items, itemName, fmt, pct, mw, unit } from "../lib/game.js";
 import { GENERATORS, forTarget, fromSupply, geothermal } from "../lib/power.js";
 
@@ -18,9 +18,9 @@ export default {
   mount(view) {
     const st = load(KEY, { mode: "target", target: 1500, clock: 100, use: "GeneratorFuel|LiquidFuel", supply: 120, geo: { impure: 0, normal: 0, pure: 0 } });
     const persist = () => save(KEY, st);
-    const out = h("div", { class: "stack" });
+    const out = h("div", { class: "stack", "data-results": "" });
     const inputs = h("div", { class: "stack" });
-    const geoOut = h("div");
+    const geoOut = h("div", { "data-results": "" });
 
     function drawInputs() {
       clear(inputs);
@@ -31,6 +31,7 @@ export default {
           num("Fuel supply", st.supply, (v) => { st.supply = v || 0; run(); }, { unit: unit(fuel) }));
       }
       inputs.append(num("Generator clock", st.clock, (v) => { st.clock = Math.min(250, Math.max(1, v ?? 100)); run(); }, { unit: "%", min: 1, max: 250, hint: "Generators scale linearly: 250% makes 2.5× the power and burns 2.5× the fuel." }));
+      markStale(); // a wrong field may just have been swapped out
     }
     function run() {
       persist();
@@ -69,7 +70,7 @@ export default {
         card("Plan",
           seg([{ value: "target", label: "I need power" }, { value: "supply", label: "I have fuel" }], st.mode, (v) => { st.mode = v; drawInputs(); run(); }, { wide: true, label: "Plan from" }),
           inputs),
-        h("section", { class: "card tune" }, fold("Geothermal", st.geo.impure + st.geo.normal + st.geo.pure > 0, "no fuel",
+        h("section", { class: "card tune", "data-sum": "" }, fold("Geothermal", st.geo.impure + st.geo.normal + st.geo.pure > 0, "no fuel",
           h("p", { class: "sd-hint tiny", text: "No fuel: output depends on the geyser (impure 100, normal 200, pure 400 MW on average)." }),
           h("div", { class: "three" }, ["impure", "normal", "pure"].map((p) => num(p[0].toUpperCase() + p.slice(1), st.geo[p], (v) => { st.geo[p] = Math.max(0, Math.round(v || 0)); runGeo(); }, { min: 0, step: 1 }))),
           geoOut))),

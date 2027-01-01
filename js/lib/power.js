@@ -1,6 +1,6 @@
 // Power plants. Generators scale linearly with clock: 250% makes 2.5× the power and
 // burns 2.5× the fuel (and water).
-import { D, items, shardsFor } from "./game.js";
+import { D, items, shardsFor, settable } from "./game.js";
 
 export const GENERATORS = D.generators;
 const EXTRACTOR = D.extractors.WaterPump.rate;
@@ -26,7 +26,7 @@ export function forTarget(target, clock = 1) {
       if (!items[fuel]?.energy) continue;
       const exact = target / (g.power * clock);
       const n = Math.max(1, Math.ceil(exact - 1e-9));
-      const each = burn(gen, fuel, target / (g.power * n)); // spread the load evenly
+      const each = burn(gen, fuel, target > 0 ? settable(target / (g.power * n)) : 0); // spread the load evenly
       out.push({
         gen, fuel, n, exact, clock: each.mw / g.power,
         fuelRate: each.fuel * n,

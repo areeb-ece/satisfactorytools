@@ -137,6 +137,52 @@ for (const [w, h, t] of [[1360, 900, "desktop"], [390, 844, "phone"]]) {
     ok((await page.locator(".sd-error").count()) === 0 && (await page.locator("#view.is-stale").count()) === 0, "error and dimming gone");
     ok((await text(".tgrid > :last-child h2")).startsWith("45"), "results follow");
   });
+  await check("a wrong number dims the results it feeds, and only those", async () => {
+    const dim = (sel) => page.locator(sel).first().evaluate((e) => { let o = 1; for (; e; e = e.parentElement) o *= +getComputedStyle(e).opacity; return Math.round(o * 10) / 10; });
+    const drone = ".tgrid > .card:nth-child(2) .stats", train = ".tgrid > .card:nth-child(1) .stats";
+    await go("logistics", { fresh: true });
+    await field("Freight Cars").fill("-1");
+    await wait(400);
+    ok((await dim(train)) === 0.4 && (await dim(drone)) === 1, "the train's results, not the drone's");
+    await field("Freight Cars").fill("3");
+    await wait(400);
+    ok((await dim(train)) === 1, "lit again");
+    await go("milestones", { fresh: true });
+    await field("Deliver it over").fill("-1");
+    await wait(400);
+    ok((await dim(".card .tw")) === 0.4 && (await dim(".tiers")) === 1, "the totals, not the checklist");
+    await go("power", { fresh: true });
+    if (!(await field("Impure").isVisible())) await page.getByText("Geothermal").first().click();
+    await field("Impure").fill("-1");
+    await wait(400);
+    ok((await dim(".card.tune .stats")) === 0.4 && (await dim(".tgrid > :last-child table")) === 1, "the geysers, not the generators");
+    await go("extract", { fresh: true });
+    await field("For a target of").fill("-1");
+    await wait(400);
+    ok((await dim(".answer")) === 0.4 && (await dim(".tgrid > :last-child .stats")) === 1, "the target's answer only");
+    await go("compare/Computer", { fresh: true });
+    await field("Rate").fill("-1");
+    await wait(400);
+    ok((await dim(".tw")) === 0.4, "the comparison");
+    await go("overclock", { fresh: true });
+  });
+  if (desktop) await check("number boxes show the whole number", async () => {
+    await setStore("splitters", { item: "IronIngot", belt: 5, ins: [{ label: "A", rate: 1234.5 }], outs: [{ label: "B", rate: 1 }, { label: "C", rate: 217.583 }] });
+    await setStore("planner", { targets: [{ item: "Water", rate: 1234.5 }, { item: "Rotor", rate: 217.583 }] });
+    for (const r of ["splitters", "planner"]) {
+      await go(r);
+      const cut = await page.$$eval(".ws-side .irow input[type=number]", (es) => es.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.value));
+      ok(cut.length === 0, r + ": cut off " + cut.join(", "));
+      const room = await page.$$eval(".ws-side .irow input[type=number]", (es) => es.map((e) => {
+        const c = getComputedStyle(e), px = (k) => parseFloat(c[k]), g = document.createElement("canvas").getContext("2d"); g.font = `${c.fontSize} ${c.fontFamily}`;
+        const arrows = c.appearance === "textfield" ? 0 : 16;
+        return e.offsetWidth - px("borderLeftWidth") - px("borderRightWidth") - px("paddingLeft") - px("paddingRight") - arrows - g.measureText(e.value).width;
+      }));
+      ok(room.every((x) => x >= 0), r + ": room left " + room.map(Math.round).join(", "));
+    }
+    await page.evaluate(() => ["splitters", "planner"].forEach((k) => localStorage.removeItem("satisfactorytools." + k)));
+    await go("overclock", { fresh: true });
+  });
   await check("an unknown item name: inline error, then a real one works", async () => {
     await field("Product").fill("Motorr");
     await field("Product").press("Tab");
@@ -372,6 +418,39 @@ for (const [w, h, t] of [[1360, 900, "desktop"], [390, 844, "phone"]]) {
     await wait(400);
     ok((await store("planner")).targets[1].rate === 10, "rotor back to 10");
   });
+  await check("planner: a plan that gets replaced can be brought back", async () => {
+    const mine = { targets: [{ item: "Motor", rate: 7 }], objective: "power" };
+    const back = page.getByRole("button", { name: "Go back to your last plan" });
+    const rates = async () => (await store("planner")).targets.map((t) => t.item + t.rate).join();
+    const link = (o) => "#/planner?p=" + Buffer.from(JSON.stringify(o)).toString("base64url");
+    await go("planner", { fresh: true });
+    ok((await back.count()) === 0, "nothing to go back to at first");
+    await go(link({ targets: [{ item: "Wire", rate: 30 }] }).slice(2));
+    ok((await back.count()) === 0, "the starting example isn't worth keeping");
+    await setStore("planner", mine);
+    await go(link({ targets: [{ item: "Cable", rate: 30 }] }).slice(2));
+    ok((await rates()) === "Cable30", "shared plan open");
+    await go(link({ targets: [{ item: "Screw", rate: 9 }] }).slice(2));
+    await page.reload();
+    await wait(300);
+    await back.click();
+    await wait(300);
+    ok((await rates()) === "Motor7" && (await store("planner")).objective === "power", "two links later, mine is back");
+    ok((await back.count()) === 0, "the unedited shared plan isn't kept");
+    await page.getByRole("button", { name: "Start over" }).click();
+    await wait(300);
+    ok((await rates()).startsWith("ModularFrame10"), "started over");
+    await back.click();
+    await wait(300);
+    ok((await rates()) === "Motor7", "Start over can be taken back");
+    await go("milestones");
+    await page.getByRole("button", { name: "Plan this in the planner" }).click();
+    await page.waitForSelector(".line");
+    await back.click();
+    await wait(300);
+    ok((await rates()) === "Motor7", "and the milestone list");
+    await go("planner", { fresh: true });
+  });
   await check("planner: a factory too big to draw machine by machine falls back to lines", async () => {
     await page.getByLabel("Product 1").fill("Nuclear Pasta");
     await page.getByLabel("Product 1").press("Tab");
@@ -433,6 +512,9 @@ for (const [w, h, t] of [[1360, 900, "desktop"], [390, 844, "phone"]]) {
     ok((await text(".t thead")).includes("over 120 min"), "per minute over 120");
     await page.getByRole("button", { name: "Untick everything" }).click();
     ok((await page.locator(".ms.done").count()) === 0, "all unticked");
+    await page.locator(".sd-toast").getByRole("button", { name: "Undo" }).click();
+    ok((await page.locator(".ms.done").count()) > 0 && (await store("milestones")).done.length > 0, "Undo ticks them again");
+    await page.getByRole("button", { name: "Untick everything" }).click();
   });
   await check("milestones: Plan this in the planner sends the list", async () => {
     await page.getByRole("button", { name: "Plan this in the planner" }).click();

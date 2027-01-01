@@ -74,6 +74,10 @@ export function save(key, value) {
   try { localStorage.setItem(PREFIX + key, JSON.stringify(value)); } catch (e) { /* this visit only */ }
 }
 
+export function drop(key) {
+  try { localStorage.removeItem(PREFIX + key); } catch (e) { /* storage blocked */ }
+}
+
 // ── fields ───────────────────────────────────────────────────────────────────
 let uid = 0;
 const nextId = (p) => p + "-" + ++uid;
@@ -95,11 +99,19 @@ export function flag(input, msg) {
   }
   markStale();
 }
-/** While any field is wrong, the results still show the last valid input: dim them so they don't read as current. */
+/** While any field is wrong, the results still show the last valid input: dim them so they don't read as current.
+ *  A tool marks what its fields feed with data-results; where one page holds several sums, data-sum
+ *  around a field and its results keeps them apart. */
 export function markStale() {
   const view = document.getElementById("view");
-  if (view) view.classList.toggle("is-stale", !!view.querySelector('[aria-invalid="true"]'));
+  if (!view) return;
+  const sum = (el) => el.closest("[data-sum]");
+  const wrong = new Set([...view.querySelectorAll('[aria-invalid="true"]')].map(sum));
+  view.classList.toggle("is-stale", wrong.size > 0);
+  for (const el of view.querySelectorAll("[data-results]")) el.toggleAttribute("data-stale", wrong.has(sum(el)));
 }
+/** Marks a part of the page as one sum with its own fields and results (see markStale). */
+export const sum = (el) => { el.dataset.sum = ""; return el; };
 
 /** A label above its control, with an optional hint under it. */
 export function field(label, control, hint) {
@@ -227,13 +239,16 @@ export function toolHead(t) {
 }
 
 let toastTimer, toastEl;
-export function toast(msg) {
+/** A short message; with an action ({ label, run }) it stays longer and carries a button. */
+export function toast(msg, action) {
   toastEl?.remove();
-  const t = (toastEl = h("div", { class: "sd-toast toast", role: "status", text: msg }));
+  const close = () => { t.removeAttribute("data-open"); setTimeout(() => t.remove(), 300); };
+  const t = (toastEl = h("div", { class: "sd-toast toast", role: "status" }, msg,
+    action ? h("button", { type: "button", class: "toast-act", text: action.label, on: { click: () => { close(); action.run(); } } }) : null));
   document.body.append(t);
   requestAnimationFrame(() => requestAnimationFrame(() => t.setAttribute("data-open", "")));
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.removeAttribute("data-open"); setTimeout(() => t.remove(), 300); }, 2600);
+  toastTimer = setTimeout(close, action ? 10000 : 2600);
 }
 
 /** A list of { item, rate } rows that can be added to and removed from. */

@@ -1,5 +1,5 @@
 // Miners, extractors and resource wells.
-import { D, PURITY, POWER_EXP, MAX_CLOCK, carrier, shardsFor } from "./game.js";
+import { D, PURITY, POWER_EXP, MAX_CLOCK, carrier, shardsFor, settable } from "./game.js";
 
 export const EXTRACTORS = D.extractors;
 
@@ -28,7 +28,7 @@ export function clockForCap(kind, purity, capacity) {
 export function forTarget(kind, purity, target, maxClock = 1) {
   const at100 = EXTRACTORS[kind].rate * (EXTRACTORS[kind].purity ? PURITY[purity] : 1);
   const n = Math.max(1, Math.ceil(target / (at100 * maxClock) - 1e-9));
-  return { n, clock: target / (at100 * n) };
+  return { n, clock: target > 0 ? settable(target / (at100 * n)) : 0 };
 }
 
 /**

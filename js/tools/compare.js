@@ -17,7 +17,7 @@ export default {
   mount(view, args) {
     const st = load(KEY, { item: "Computer", rate: 10, base: "standard" });
     if (args[0]) st.item = args[0];
-    const out = h("div", { class: "stack" });
+    const out = h("div", { class: "stack", "data-results": "" });
     const run = () => {
       save(KEY, st);
       clear(out);

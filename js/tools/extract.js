@@ -17,9 +17,9 @@ export default {
   mount(view) {
     const st = load(KEY, { kind: "MinerMk2", resource: "OreIron", purity: "normal", clock: 100, count: 1, target: 480, well: { impure: 2, normal: 2, pure: 1 }, wellClock: 100, wellRes: "NitrogenGas" });
     const persist = () => save(KEY, st);
-    const out = h("div", { class: "stack" });
+    const out = h("div", { class: "stack", "data-results": "" });
     const resBox = h("div");
-    const wellOut = h("div", { class: "stack" });
+    const wellOut = h("div", { class: "stack", "data-results": "" });
 
     function drawRes() {
       const e = EXTRACTORS[st.kind];
@@ -47,7 +47,7 @@ export default {
           { head: "Power", n: true, cell: (c) => mw(extractor(st.kind, "normal", c).power) },
         ], [0.5, 1, 1.5, 2, 2.5]),
         h("p", { class: "sd-hint tiny", text: "Fastest clock that still fits on each " + (liquid ? "pipe" : "belt") + ": " + caps.map((b) => `${b.name} ${pct(clockForCap(st.kind, st.purity, b.rate), 0)}`).join(" · ") }),
-        (() => { const t = forTarget(st.kind, st.purity, st.target, st.clock / 100); return h("div", { class: "row target" }, num("For a target of", st.target, (v) => { st.target = v || 0; run(); }, { unit: u }), h("p", { class: "answer", "aria-live": "polite", text: `needs ${t.n} at ${pct(t.clock)} (clock capped at ${pct(st.clock / 100)})` })); })()));
+        (() => { const t = forTarget(st.kind, st.purity, st.target, st.clock / 100); return h("div", { class: "row target", "data-sum": "" }, num("For a target of", st.target, (v) => { st.target = v || 0; run(); }, { unit: u }), h("p", { class: "answer", "data-results": "", "aria-live": "polite", text: `needs ${t.n} at ${pct(t.clock)} (clock capped at ${pct(st.clock / 100)})` })); })()));
     }
     function runWell() {
       persist();
@@ -70,7 +70,7 @@ export default {
           h("div", { class: "two" },
             num("Clock", st.clock, (v) => { st.clock = Math.min(250, Math.max(1, v ?? 100)); run(); }, { unit: "%", min: 1, max: 250 }),
             num("How many", st.count, (v) => { st.count = Math.max(1, Math.round(v || 1)); run(); }, { min: 1, step: 1 }))),
-        h("section", { class: "card tune" }, fold("Resource well", false, "Pressurizer and satellite nodes",
+        h("section", { class: "card tune", "data-sum": "" }, fold("Resource well", false, "Pressurizer and satellite nodes",
           select("Resource", EXTRACTORS.FrackingExtractor.res.map((r) => ({ value: r, label: itemName(r) })), st.wellRes, (v) => { st.wellRes = v; runWell(); }),
           h("div", { class: "three" }, ["impure", "normal", "pure"].map((p) => num(p[0].toUpperCase() + p.slice(1), st.well[p], (v) => { st.well[p] = Math.max(0, Math.round(v || 0)); runWell(); }, { min: 0, step: 1 }))),
           num("Pressurizer clock", st.wellClock, (v) => { st.wellClock = Math.min(250, Math.max(1, v ?? 100)); runWell(); }, { unit: "%", min: 1, max: 250 }),

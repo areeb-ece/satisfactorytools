@@ -1,7 +1,7 @@
 // Production planner: several products in one factory. Shared intermediates are made
 // on one line each, and every line's output is rationed between the lines (and
 // products) that need it, with a splitter plan for each split.
-import { h, clear, load, save, seg, segField, select, itemRows, itemLink, rate, stat, table, toolHead, toast, btn, closeBtn, fold, icon } from "../ui.js";
+import { h, clear, load, save, drop, seg, segField, select, itemRows, itemLink, rate, stat, table, toolHead, toast, btn, closeBtn, fold, icon } from "../ui.js";
 import { recipes, recipeById, buildings, items, itemName, fmt, pct, mw, carrier, defaultRecipes, isConversion, D, BELTS, unit } from "../lib/game.js";
 import { plan, distribution, OBJECTIVES } from "../lib/planner.js";
 import { factoryDiagram } from "../graph.js";
@@ -33,14 +33,29 @@ export function enableRecipe(id) {
   const st = load(KEY, DEFAULTS);
   if (defaultRecipes().has(id)) st.off = st.off.filter((x) => x !== id);
   else if (!st.alts.includes(id)) st.alts.push(id);
+  delete st.fresh;
   save(KEY, st);
 }
 /** Replace the planner's products (used by the milestone list). */
 export function setTargets(targets) {
   const st = load(KEY, DEFAULTS);
+  keep(st);
   st.targets = targets;
+  st.fresh = true;
   save(KEY, st);
 }
+
+// The plan that was open before a link, the milestone list or Start over replaced it, so it
+// can be brought back. `fresh` marks a plan that arrived that way and hasn't been edited:
+// it, and the starting example, are never kept in place of your own.
+const LAST = "planner.last";
+const bare = ({ tab, view, fresh, ...p }) => JSON.stringify(Object.keys(DEFAULTS).map((k) => p[k]));
+function keep(st) {
+  if (st.fresh || !st.targets?.length || bare(st) === bare(DEFAULTS)) return false;
+  save(LAST, st);
+  return true;
+}
+const kept = () => { const p = load(LAST, {}); return Array.isArray(p.targets) ? { ...DEFAULTS, ...p } : null; };
 
 const encode = (o) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const decode = (t) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))));
@@ -59,9 +74,11 @@ export default {
     if (params.get("p")) {
       try {
         const p = decode(params.get("p"));
-        st = { ...DEFAULTS, ...p, tab: st.tab };
+        const next = { ...DEFAULTS, ...p, tab: st.tab, fresh: true };
+        const had = bare(next) !== bare(st) && keep(st);
+        st = next;
         save(KEY, st);
-        toast("Loaded the shared plan.");
+        toast("Loaded the shared plan." + (had ? " Yours is kept: see “Go back to your last plan”." : ""));
       } catch (e) { toast("That plan link is damaged."); }
       history.replaceState(null, "", "#/planner");
     }
@@ -70,7 +87,7 @@ export default {
     const stage = h("div", { class: "ws-stage" });
     let chart = null; // the diagram's API, for "show in diagram" from the side panel
     let timer;
-    let update = () => { persist(); clearTimeout(timer); timer = setTimeout(run, 120); };
+    let update = () => { delete st.fresh; persist(); clearTimeout(timer); timer = setTimeout(run, 120); };
 
     const recCount = h("span", { class: "sd-hint tiny" });
     const dialog = recipeDialog(st, () => { recCount.textContent = summary(); update(); });
@@ -100,21 +117,31 @@ export default {
         h("section", { class: "panel tune" }, inputsFold, options,
           h("div", { class: "row acts" },
             btn("Copy link to this plan", copyLink, { small: true, ico: "link" }),
+            kept() ? btn("Go back to your last plan", goBack, { small: true }) : null,
             btn("Start over", reset, { small: true, kind: "ghost", ico: "reset", cls: "sd-danger" }))),
         out),
       stage, dialog);
 
     function copyLink() {
-      const { tab, ...p } = st;
+      const { tab, fresh, ...p } = st;
       const url = location.href.split("#")[0] + "#/planner?p=" + encode(p);
       navigator.clipboard?.writeText(url).then(() => toast("Link copied."), () => prompt("Copy this link:", url));
     }
     const self = this;
-    function reset() {
-      st = structuredClone(DEFAULTS);
+    function open(p) {
+      st = p;
       persist();
       clear(view);
       self.mount(view, [], new URLSearchParams());
+    }
+    function reset() {
+      keep(st);
+      open(structuredClone(DEFAULTS));
+    }
+    function goBack() {
+      const p = kept();
+      if (!keep(st)) drop(LAST);
+      open(p);
     }
 
     function run() {

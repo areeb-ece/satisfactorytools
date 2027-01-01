@@ -1,5 +1,5 @@
 // Overclocking and Somersloops for one recipe.
-import { buildings, perMinute, basePower, machinePower, shardsFor, MAX_CLOCK } from "./game.js";
+import { buildings, perMinute, basePower, machinePower, shardsFor, settable, MIN_CLOCK, MAX_CLOCK } from "./game.js";
 
 /** Items/min of `item` from one machine at 100% with `sloops` Somersloops. */
 export function baseRate(recipe, item, sloops = 0) {
@@ -37,8 +37,8 @@ export function layouts(recipe, item, target, { sloops = 0, maxClock = MAX_CLOCK
   for (let n = stock; n <= stock + 2; n++) counts.add(n);
   const out = [];
   for (const n of [...counts].sort((a, b) => a - b)) {
-    const clock = target / (per * n);
-    if (clock < 0.01) break; // machines can't go below 1%
+    if (out.length && target / (per * n) < MIN_CLOCK) break; // machines can't go below 1%
+    const clock = settable(target / (per * n));
     const m = machineAt(recipe, clock, sloops);
     out.push({ n, clock, shards: m.shards * n, sloops: sloops * n, power: m.power * n, perMachine: m });
   }
@@ -55,8 +55,8 @@ export function fillLast(recipe, item, target, sloops = 0) {
   if (!(per > 0) || !(target > 0)) return null;
   const full = Math.floor(target / per + 1e-9);
   const rest = target - full * per;
-  const lastClock = rest / per;
+  const lastClock = rest / per > 1e-9 ? settable(rest / per) : 0;
   const b = buildings[recipe.b];
   const one = (c) => machinePower(basePower(recipe), c, sloops, b.sloops);
-  return { full, lastClock: lastClock > 1e-9 ? lastClock : 0, power: full * one(1) + (lastClock > 1e-9 ? one(lastClock) : 0) };
+  return { full, lastClock, power: full * one(1) + (lastClock ? one(lastClock) : 0) };
 }

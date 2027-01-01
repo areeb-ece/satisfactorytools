@@ -6,7 +6,7 @@
 //               s_i  items/min of i drawn from outside (ore, water, your own inputs)
 //   each item   Σ_r rate_r(i)·x_r + s_i ≥ target_i      (surplus is allowed: byproducts)
 //   objective   fewest raw resources, fewest machines or least power
-import { D, items, recipes as ALL, recipeById, perMinute, basePower, machinePower, itemName } from "./game.js";
+import { D, items, recipes as ALL, recipeById, perMinute, basePower, machinePower, settable, itemName } from "./game.js";
 import { minimize } from "./lp.js";
 
 const TINY = 1e-6;
@@ -26,17 +26,19 @@ export const OBJECTIVES = {
  * @param {{item: string, rate: number}[]} o.targets  final products, items/min
  * @param {{item: string, rate?: number|null}[]} [o.inputs]  things you already have
  *   coming in (rate empty = as much as needed); used before anything is made
+ * @param {string[]} [o.without]  raw resources to leave in the ground (the comparer's item)
  * @param {Set<string>} o.recipes  enabled recipe ids
  * @param {keyof OBJECTIVES} [o.objective]
  * @param {number} [o.maxClock]  machines are rounded up to run at or below this (1 = 100%)
  */
-export function plan({ targets, inputs = [], recipes, objective = "resources", maxClock = 1 }) {
+export function plan({ targets, inputs = [], without = [], recipes, objective = "resources", maxClock = 1 }) {
   targets = targets.filter((t) => items[t.item] && t.rate > 0);
   if (!targets.length) return { status: "empty" };
 
   const supply = new Map(); // item → { cap, weight, kind }
   for (const id of D.resources) supply.set(id, { cap: null, weight: WEIGHT[id] ?? 1, kind: "raw" });
   for (const id of D.gathered) supply.set(id, { cap: null, weight: GATHERED, kind: "raw" });
+  for (const id of without) supply.delete(id);
   for (const inp of inputs) {
     if (!items[inp.item]) continue;
     const cap = inp.rate > 0 ? inp.rate : null;
@@ -122,7 +124,7 @@ function describe(x, used, rates, sup, supply, want, maxClock) {
     if (x[j] < TINY) return;
     const exact = x[j];
     const built = Math.max(1, Math.ceil(exact / maxClock - TINY));
-    const clock = exact / built;
+    const clock = settable(exact / built);
     const base = basePower(r);
     lines.push({
       recipe: r, exact, built, clock,
