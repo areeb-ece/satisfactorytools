@@ -4,6 +4,9 @@
  *   npm run test:features
  *   WIDTH=desktop npm run test:features    (or WIDTH=phone: one half, so they can run side by side) */
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { TOOLS, base, browser, close, watch } from "./site.js";
 
 const results = [];
@@ -798,7 +801,13 @@ for (const [w, h, t] of [[1360, 900, "desktop"], [390, 844, "phone"]].filter((x)
     const svg = f.body.toString();
     ok(f.name.endsWith(".svg") && svg.startsWith("<svg") && svg.includes("@font-face") && svg.includes("Splitter 1"), "SVG, font and build steps");
     ok(!/https?:\/\/(?!www\.w3\.org)/.test(svg), "nothing in it is loaded from anywhere");
-    ok(await page.evaluate((t) => new DOMParser().parseFromString(t, "image/svg+xml").querySelector("parsererror") === null, svg), "well formed");
+    // Opened in a tab of its own, as a person would: parsed inside the page, it would be under the page's policy.
+    const tab = await ctx.newPage(), file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "picture-")), f.name);
+    fs.writeFileSync(file, f.body);
+    await tab.goto(pathToFileURL(file).href);
+    const own = await tab.evaluate(async () => { await document.fonts.ready; return { root: document.documentElement.localName, broken: !!document.querySelector("parsererror"), text: document.querySelectorAll("text").length, font: [...document.fonts].map((x) => x.status).join() }; });
+    await tab.close();
+    ok(own.root === "svg" && !own.broken && own.text > 10 && own.font === "loaded", `opens on its own, in its own font: ${JSON.stringify(own)}`);
     await go("planner");
     f = await savePicture(["SVG", "Whole plan"]);
     ok(f.body.toString().includes("61 machines") && f.body.toString().includes("Constructor"), "the plan, its totals and List");
