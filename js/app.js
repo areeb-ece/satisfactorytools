@@ -54,7 +54,9 @@ let current = null;
 function route() {
   const raw = location.hash.replace(/^#\/?/, "");
   const [path, query = ""] = raw.split("?");
-  const [id, ...args] = path.split("/").map(decodeURIComponent);
+  let parts;
+  try { parts = path.split("/").map(decodeURIComponent); } catch (e) { parts = [""]; } // a stray % in the address
+  const [id, ...args] = parts;
   const tool = TOOLS.find((t) => t.id === id) ?? null;
   const key = tool ? tool.id + "/" + args.join("/") + "?" + query : "";
   if (key === current) return;

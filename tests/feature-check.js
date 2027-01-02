@@ -53,7 +53,8 @@ const field = (label) => page.getByLabel(label, { exact: true });
 const hash = () => page.evaluate(() => location.hash);
 async function openNav() { if (!(await page.isVisible("#nav"))) { await page.click("#btnNav"); await page.locator("#nav").waitFor(); } }
 
-for (const [w, h, t] of [[1360, 900, "desktop"], [390, 844, "phone"]]) {
+// WIDTH=desktop or WIDTH=phone runs one of the two, so they can run side by side.
+for (const [w, h, t] of [[1360, 900, "desktop"], [390, 844, "phone"]].filter((x) => !process.env.WIDTH || process.env.WIDTH === x[2])) {
   tag = t;
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: t === "phone", permissions: ["clipboard-read", "clipboard-write"] });
   page = await ctx.newPage();
@@ -408,6 +409,30 @@ for (const [w, h, t] of [[1360, 900, "desktop"], [390, 844, "phone"]]) {
     await page.goto(base + "#/overclock");
     await page.goto(base + "#/planner?p=%%%");
     await toastSays("That plan link is damaged.");
+  });
+  await check("planner: a link to a broken plan leaves yours alone, and the planner still opens", async () => {
+    const link = (o) => "#/planner?p=" + Buffer.from(typeof o === "string" ? o : JSON.stringify(o)).toString("base64url");
+    const mine = { targets: [{ item: "Motor", rate: 7 }], objective: "power" };
+    const lines = page.locator(".line");
+    for (const bad of [{ targets: 5 }, { targets: null }, "5", "[]"]) {
+      await setStore("planner", mine);
+      await page.goto(base + "#/overclock");
+      await page.goto(base + link(bad));
+      await toastSays("That plan link is damaged.");
+      await lines.first().waitFor({ timeout: 3000 });
+      ok((await store("planner")).targets[0].item === "Motor", "yours is still there after " + JSON.stringify(bad));
+    }
+    // A plan saved broken by an earlier version opens too.
+    for (const bad of [{ targets: [null] }, { targets: [{ item: "Motor", rate: 5 }], inputs: null, alts: null, maxClock: 0 }]) {
+      await setStore("planner", bad);
+      await go("planner");
+      ok(await page.getByRole("button", { name: "Add product" }).isVisible(), "opens with " + JSON.stringify(bad));
+    }
+    await go("planner", { fresh: true });
+  });
+  await check("an address that can't be read opens a page, not a blank one", async () => {
+    for (const r of ["items/%", "%E0%A4%A"]) { await go(r); ok((await text("#view")).trim().length > 0, r + " is blank"); }
+    await go("planner", { fresh: true });
   });
   await check("planner: Start over restores the defaults", async () => {
     await page.reload();

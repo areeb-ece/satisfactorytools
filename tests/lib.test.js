@@ -15,6 +15,7 @@ import { train, carsFor, drone } from "../js/lib/logistics.js";
 import { couponCost, schedule, pointsPerMinute } from "../js/lib/sink.js";
 import { totals } from "../js/lib/milestones.js";
 import { compare } from "../js/lib/compare.js";
+import { readPlan } from "../js/lib/saved.js";
 
 const near = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)), `${a} ≉ ${b}`);
 const R = G.recipeById;
@@ -446,4 +447,63 @@ test("compare: a raw resource is made by the recipe, not dug up", () => {
     assert.ok(!r.raw.OreIron, `${r.recipe.name} doesn't use the ore it makes`);
   }
   assert.ok(rows.some((r) => r.ok));
+});
+
+test("planner: an alternate that can't run doesn't stop a product another recipe makes", () => {
+  // Distilled Silica needs Dissolved Silica, which only Quartz Purification (off here) makes.
+  // The standard Silica recipe still works, so the plan must too.
+  const base = G.defaultRecipes(), want = [{ item: "Silica", rate: 30 }];
+  const alt = G.recipes.find((r) => r.name === "Distilled Silica").id;
+  const plain = plan({ targets: want, recipes: base });
+  const r = plan({ targets: want, recipes: new Set([...base, alt]) });
+  assert.equal(r.status, "ok", r.message);
+  assert.deepEqual(r.raw.map((x) => x.item), plain.raw.map((x) => x.item));
+  near(r.raw[0].rate, plain.raw[0].rate);
+  // Further down the chain as well, and with every alternate on its own.
+  for (const one of G.recipes.filter((x) => x.alt)) {
+    const [item] = one.out[0];
+    if (plan({ targets: [{ item, rate: 10 }], recipes: base }).status !== "ok") continue;
+    assert.equal(plan({ targets: [{ item, rate: 10 }], recipes: new Set([...base, one.id]) }).status, "ok", one.name);
+  }
+  assert.equal(plan({ targets: [{ item: "Computer", rate: 10 }], recipes: new Set([...base, alt]) }).status, "ok");
+  // A target that really can't be made still says so, and names only what matters.
+  const no = plan({ targets: [{ item: "LiquidTurboFuel", rate: 10 }], recipes: new Set([...base, alt]) });
+  assert.equal(no.status, "missing");
+  assert.ok(!no.message.includes("Dissolved Silica"), no.message);
+});
+
+test("a saved or shared plan of the wrong shape is refused or repaired, never kept as is", () => {
+  const D = { targets: [{ item: "Rotor", rate: 10 }], inputs: [], alts: [], off: [], objective: "resources", maxClock: 1, belt: 5 };
+  for (const bad of [5, "x", null, [], {}, { targets: 5 }, { targets: null }]) assert.equal(readPlan(bad, D), null, JSON.stringify(bad));
+  const ok = (p) => readPlan({ targets: [{ item: "Motor", rate: 5 }], ...p }, D);
+  assert.deepEqual(ok({}).targets, [{ item: "Motor", rate: 5 }]);
+  assert.deepEqual(ok({ inputs: null, alts: null, off: 7 }), ok({}));
+  assert.deepEqual(ok({ targets: [null, { item: "Nope", rate: 1 }, { item: "constructor", rate: 1 }, { item: "Motor", rate: 5 }] }).targets, [{ item: "Motor", rate: 5 }]);
+  for (const c of [0, -1, 1e-7, "2", null, 1e9]) assert.equal(ok({ maxClock: c }).maxClock, 1);
+  for (const b of [-1, 6, 1.5, "3", null]) assert.equal(ok({ belt: b }).belt, 5);
+  assert.equal(ok({ objective: "zzz" }).objective, "resources");
+  assert.deepEqual(ok({ alts: ["Nope", 3, "IronPlate"] }).alts, ["IronPlate"]);
+  // What a real plan can hold comes through untouched: an empty rate, an unfinished row, an empty list.
+  const mine = { targets: [{ item: "Motor", rate: null }, { item: null, rate: 60 }], inputs: [{ item: "IronIngot", rate: null }, { item: "OreIron", rate: 300 }], alts: [], off: ["IronPlate"], objective: "power", maxClock: 2.5, belt: 2, tab: "totals", view: "lines", fresh: true };
+  assert.deepEqual(readPlan(mine, D), mine);
+  assert.deepEqual(readPlan({ targets: [] }, D).targets, []);
+});
+
+test("planner: a limit on an ore is only a limit, not free ore", () => {
+  // With the alternates on, the cheapest Motor uses little iron. Saying "at most 5,000 iron"
+  // leaves room to spare, so the plan must stay the cheapest one.
+  const all = new Set(G.recipes.filter((r) => !G.isConversion(r)).map((r) => r.id));
+  const solids = (r) => r.raw.filter((x) => x.item !== "Water").reduce((t, x) => t + x.rate, 0);
+  for (const item of ["Motor", "ModularFrame"]) {
+    const free = plan({ targets: [{ item, rate: 10 }], recipes: all });
+    for (const ore of ["OreIron", "OreCopper"]) {
+      const capped = plan({ targets: [{ item, rate: 10 }], inputs: [{ item: ore, rate: 5000 }], recipes: all });
+      near(solids(capped), solids(free), 1e-4);
+    }
+  }
+  // A limit that does bind still binds, and something you already have is still used first.
+  const r = plan({ targets: [{ item: "Motor", rate: 10 }], inputs: [{ item: "OreIron", rate: 5 }], recipes: all });
+  assert.ok(r.status === "ok" && r.raw.find((x) => x.item === "OreIron").rate <= 5 + 1e-6);
+  const have = plan({ targets: [{ item: "IronPlate", rate: 20 }], inputs: [{ item: "IronIngot", rate: 12 }], recipes: G.defaultRecipes() });
+  near(have.raw.find((x) => x.item === "IronIngot").rate, 12);
 });
