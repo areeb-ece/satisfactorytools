@@ -55,7 +55,7 @@ export function icon(name) {
 /** A piece of equipment with a count inside. `small` leaves out detail that wouldn't read. */
 export function symbol(key, count = "", { small = false } = {}) {
   const S = symbolOf(key), t = typeof count === "number" ? fmt(count, 0) : count;
-  return s("svg", { class: "sym", viewBox: "0 0 96 60", "aria-hidden": "true", focusable: "false" },
+  return s("svg", { class: "sym", "data-sym": key, viewBox: "0 0 96 60", "aria-hidden": "true", focusable: "false" },
     s("path", { d: S.d }), S.inner && !small ? s("path", { class: "in2", d: S.inner }) : null,
     s("text", { x: S.cx, y: S.cy, "dominant-baseline": "central", class: "c" + countSize(t) }, t));
 }

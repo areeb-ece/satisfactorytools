@@ -179,7 +179,7 @@ export default {
       if (!ui.wide) drawChange();
       drawStrip();
       drawSheet();
-      view.imageInfo = res ? () => ({ st, out, flow, chosen: S.chosen, kept: S.kept, step: S.step, pick: ui.sheet.pick ?? null, cap: cap(), box: ui.sheet.box, stale: !!view.querySelector("[data-stale]") }) : null;
+      view.imageInfo = res ? () => ({ plan: true, st, out, stop: ui.stop.querySelector("p")?.textContent.replace(/\s+/g, " ").trim() ?? null, picks: sourcePicks(), model: ui.sheet.model, list: ui.wide && S.as === "list", flow, chosen: S.chosen, kept: S.kept, step: S.step, pick: ui.sheet.pick ?? null, cap: cap(), box: ui.sheet.box, stale: !!view.querySelector("[data-stale]") }) : null;
       markStale();
     }
 

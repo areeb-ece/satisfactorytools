@@ -12,6 +12,7 @@
     "test:browser": "node tests/browser-check.js",
     "test:features": "node tests/feature-check.js",
     "data": "node scripts/build-data.js",
+    "font": "node scripts/build-font.js",
     "serve": "python3 -m http.server 8080"
   }
 }

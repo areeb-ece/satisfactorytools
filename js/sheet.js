@@ -93,7 +93,7 @@ export function wideModel({ res, flow, W, H, S = 1, small = false, cap, ends, pa
     const sp = spares(flow, id), n = flow.nets.filter((t) => t.from === id && t.to.length).length, outs = symbolOf(p.sym).outs(n + sp.length);
     sp.forEach((net, i) => { const [x, y] = outs[Math.min(n + i, outs.length - 1)]; p.stubs.push({ x: p.x + x * z, y: p.y + y * z, item: net.item, rate: net.spare }); });
   }
-  return { kind: "wide", small, S, k, W: L.W, H: L.H, flow, cap, plates: [...plates.values()], segs: L.segs, squares: L.squares, ends: L.ends, labels: L.labels, pos: L.pos, fits: L.W <= W + 0.5 && L.H <= H + 0.5 };
+  return { kind: "wide", small, S, k, W: L.W, H: L.H, flow, cap, plates: [...plates.values()], segs: L.segs, squares: L.squares, labels: L.labels, pos: L.pos, ports: new Map([...ends.src.map((s) => ["src:" + s.item, s.port]), ...ends.out.map((o) => ["out:" + o.item, o.port])]), fits: L.W <= W + 0.5 && L.H <= H + 0.5 };
 }
 
 /** Top to bottom, a row per source and line. */
@@ -146,9 +146,18 @@ function beltOps(d, item, rate, cap, state, { scale = 1, loop = false, ground = 
 }
 const tag = (x, y, text, state, k, ground = "enamel") => {
   const w = widthOf(text, 12.5 * k, 600) + 10, hh = 18 * k;
-  return [{ t: "rect", x: x - w / 2, y: y - hh / 2, w, h: hh, fill: state === 2 ? "chosen" : ground }, { t: "text", x, y: y + 4.5 * k, text, size: 12.5 * k, weight: state ? 600 : 500, color: state === 2 ? "on-chosen" : state ? "ink" : "ink-2", anchor: "middle" }];
+  return [{ t: "rect", rate: true, x: x - w / 2, y: y - hh / 2, w, h: hh, fill: state === 2 ? "chosen" : ground }, { t: "text", rate: true, x, y: y + 4.5 * k, text, size: 12.5 * k, weight: state ? 600 : 500, color: state === 2 ? "on-chosen" : state ? "ink" : "ink-2", anchor: "middle" }];
 };
 const ALL = { node: () => 1, key: () => 1 };
+
+/** Marks for what to trace: one line (`act`) and any kept highlighted. */
+export function marksFor(flow, act, kept = []) {
+  const ids = [...(act ? [act] : []), ...kept].map((r) => "m:" + r).filter((id) => flow.lines.has(id));
+  if (!ids.length) return ALL;
+  const T = ids.map((id) => trace(flow, [id])), own = act && "m:" + act;
+  const mine = new Set(own ? flow.nets.flatMap((n) => n.to.filter((t) => n.from === own || t.node === own).map((t) => t.key)) : []);
+  return { node: (id) => (T.some((t) => t.nodes.has(id)) ? 1 : 0), key: (k) => (mine.has(k) ? 2 : T.some((t) => t.keys.has(k)) ? 1 : 0) };
+}
 
 /** marks: { node(id) → 0|1, key(key) → 0|1|2 } */
 export function sheetOps(m, marks = ALL) {
@@ -197,7 +206,7 @@ function tallOps(m, marks) {
       const row = rowAt.get(t.node), ins = m.inX ? [[0]] : symbolOf(row.sym).ins(4), xe = m.xs + (m.inX ?? (ins[0]?.[0] ?? 2) * m.z);
       const b = draw(hops(l.x, xe - 9, t.y, l), t.rate, pass, { loop: t.y < l.outY - 1 });
       out.push(head(xe, t.y, Math.min(b.w, 4), pass ? "belt" : "edge"));
-      labels.push({ t: "text", x: m.xs - 11, y: t.y - 5, text: fmt(t.rate, m.dp ?? 2), size: 12, weight: pass === 2 ? 700 : 600, color: pass ? "ink" : "ink-2", anchor: "end", halo: m.chosen === t.node ? "near" : "enamel" });
+      labels.push({ t: "text", rate: true, x: m.xs - 11, y: t.y - 5, text: fmt(t.rate, m.dp ?? 2), size: 12, weight: pass === 2 ? 700 : 600, color: pass ? "ink" : "ink-2", anchor: "end", halo: m.chosen === t.node ? "near" : "enamel" });
     });
   }
   out.push(...labels);
@@ -356,12 +365,9 @@ export class Sheet {
     const bs = [...this.canvas.querySelectorAll("button")], at = bs.find((b) => b.dataset.line === this.chosen && this.model.kind !== "bank") ?? bs.find((b) => b.classList.contains(this.model.kind === "bank" ? "cell" : "plate")) ?? bs[0];
     for (const b of bs) b.tabIndex = b === at ? 0 : -1;
   }
-  marks() {
-    const m = this.model, act = m.kind === "bank" ? null : this.hover ?? this.chosen, ids = [...(act ? [act] : []), ...this.kept].map((r) => "m:" + r).filter((id) => m.flow.lines.has(id));
-    if (!ids.length) return ALL;
-    const T = ids.map((id) => trace(m.flow, [id])), own = act && "m:" + act;
-    const mine = new Set(own ? m.flow.nets.flatMap((n) => n.to.filter((t) => n.from === own || t.node === own).map((t) => t.key)) : []);
-    return { node: (id) => (T.some((t) => t.nodes.has(id)) ? 1 : 0), key: (k) => (mine.has(k) ? 2 : T.some((t) => t.keys.has(k)) ? 1 : 0) };
+  /** What's traced: a line and everything it takes from or feeds. */
+  marks(act = this.model.kind === "bank" ? null : this.hover ?? this.chosen) {
+    return marksFor(this.model.flow, act, this.kept);
   }
   paint(from = null) {
     const m = this.model;

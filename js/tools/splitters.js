@@ -3,12 +3,13 @@
 import { h, clear, load, save, num, select, itemBox, field, btn, closeBtn, dialog, toggle, staleTag, markStale, perMin, u, rove, nextId, WIDE, sum, icon } from "../ui.js";
 import { fmt, BELTS, PIPES, isLiquid, itemName, items } from "../lib/game.js";
 import { shares, beltFor } from "../lib/flow.js";
-import { sheetLayout, tallLayout } from "../lib/sheetlayout.js";
+import { tallLayout } from "../lib/sheetlayout.js";
 import { sheetOps, opsToSVG, widthOf, pannable, lineName, plural } from "../sheet.js";
 import { TOOL_DEFAULTS, dividing, tidy } from "../open.js";
 import { linesRail, backs, savePic } from "../shape.js";
 import { current, chosenLine } from "../plan.js";
 import { build, drawn, steps } from "../split.js";
+import { splitModel, splitNets, grouped, moreText } from "../splitsheet.js";
 
 const KEY = "splitters", TOP = 44, PLAN_TOL = 1e-7;
 
@@ -121,7 +122,7 @@ export default {
         const all = steps(b);
         list.replaceChildren(h("h2", { text: "Build it" }), all.length > 600 ? h("p", { text: `${fmt(all.length, 0)} steps are too many to list.` }) : h("ol", null, all.map((x) => { const c = h("input", { type: "checkbox" }); c.checked = S.done.has(x.id); c.addEventListener("change", () => { if (c.checked) S.done.add(x.id); else S.done.delete(x.id); }); return h("li", { "data-step": x.id }, h("label", null, c, h("span", null, h("b", { text: x.name }), " takes " + x.text))); })));
         list.hidden = !all.length;
-        view.imageInfo = () => ({ title: `${fmt(b.total, 3)} ${perMin(st.item)} of ${itemName(st.item)}, split ${outs.length} way${outs.length === 1 ? "" : "s"}`, sub: `${b.liquid ? `${n} pipe junctions` : `${b.splitters} ${plural("splitter", b.splitters)}, ${b.mergers} ${plural("merger", b.mergers)}`}, ${b.off ? "not exact" : "exact"}, ${b.liquid ? "pipes" : BELTS[st.belt].name.replace("Belt ", "") + " belts"}`, split: b, rows: outs.length <= 40 ? outs.map((x, i) => [x.label || "Output " + (i + 1), `${b.got[i].share}, ${fmt(b.got[i].rate, 3)} ${perMin(st.item)}`]) : null, steps: all.length <= 60 ? all : null });
+        view.imageInfo = () => ({ title: `${fmt(b.total, 3)} ${perMin(st.item)} of ${itemName(st.item)}, split ${outs.length} way${outs.length === 1 ? "" : "s"}`, sub: `${b.liquid ? `${n} pipe junctions` : `${b.splitters} ${plural("splitter", b.splitters)}, ${b.mergers} ${plural("merger", b.mergers)}`}, ${b.off ? "not exact" : "exact"}, ${b.liquid ? "pipes" : BELTS[st.belt].name.replace("Belt ", "") + " belts"}`, split: b, own: ui.own, opened: S.opened, steps: all.length <= 120 ? all : null });
       }
       draw();
       back.show();
@@ -140,7 +141,7 @@ export default {
       return Object.assign(el, { got, box, rm });
     }
     function edges() {
-      const { ins, outs } = sums(), group = (l) => (ui.own ? l.map((x, i) => ({ key: x, x, i, n: 1, all: [i] })) : [...l.reduce((m, x, i) => { const k = x.group ?? i, g = m.get(k); if (g) { g.n++; g.all.push(i); } else m.set(k, { key: String(k), x, i, n: 1, all: [i] }); return m; }, new Map()).values()]);
+      const { ins, outs } = sums(), group = (l) => (ui.own ? l.map((x, i) => ({ key: x, x, i, n: 1, all: [i] })) : grouped(l));
       const put = (l, map, box, kind) => {
         const g = group(l), keys = new Set(g.map((x) => x.key));
         for (const [k, el] of map) if (!keys.has(k)) { el.remove(); map.delete(k); }
@@ -161,9 +162,7 @@ export default {
       W0 = W;
       if (!W) return;
       if (D.tooMany) { ui.canvas.append(h("p", { class: "none", text: `${fmt(D.joints.length, 0)} splitters and mergers are too many to draw. The list has them all.` })); if (ui.wide) for (const g of [E.ins, E.outs]) { let y = 8; for (const e of g) { e.el.style.setProperty("top", y + "px"); y += e.el.offsetHeight + 12; } } return; }
-      const end = new Map([...E.ins.flatMap((g) => g.all.map((i) => ["src:" + i, "src:" + g.i])), ...E.outs.flatMap((g) => g.all.map((i) => ["out:" + i, "out:" + g.i]))]);
-      const nets = D.edges.map((e) => ({ id: e.key, from: end.get(e.from) ?? e.from, item: st.item, rate: e.rate, spare: 0, to: [{ key: e.key, node: end.get(e.to) ?? e.to, rate: e.rate }] }));
-      const model = ui.wide ? splitWide(D, nets, E, W, H) : splitTall(D, nets, E, W);
+      const model = ui.wide ? splitWide(D, E, W, H) : splitTall(D, splitNets(D, E, st.item), E, W);
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       svg.setAttribute("aria-hidden", "true");
       for (const [k, v] of [["width", model.W], ["height", model.H]]) { ui.canvas.style.setProperty(k, v + "px"); svg.setAttribute(k, v); }
@@ -175,18 +174,11 @@ export default {
       paint();
     }
     const joint = (j, words) => h("button", { type: "button", class: "jn " + (b.liquid || j.split ? "sp" : "mg"), "data-j": j.id, "aria-label": j.name }, h("i", { text: b.liquid ? j.name.split(" ")[1] : j.no }), words ?? null);
-    const moreText = (n) => `and ${n} more the same`;
-    function splitWide(D, nets, E, W, H) {
-      const spread = (n, hh) => Array.from({ length: n }, (_, i) => [0, n === 1 ? hh : hh - 20 + (i * Math.max(40, n * 13)) / n]);
+    function splitWide(D, E, W, H) {
       const port = (e) => { const r = (e.el.box ?? e.el.got).getBoundingClientRect(); return r.top - e.el.getBoundingClientRect().top + r.height / 2; };
-      const count = (id, k) => nets.filter((n) => (k === "out" ? n.to[0].node : n.from) === id).length;
-      const side = (g, k) => g.map((e) => { const id = k + ":" + e.i, n = count(id, k), p0 = port(e), hh = Math.max(e.el.offsetHeight + 14, 40 + n * 13 + p0 - 20); return { id, w: 0, h: hh, first: k === "src", last: k === "out", gap: 6, outs: (m) => spread(m, p0), ins: (m) => spread(m, p0), e }; });
-      const sz = 24, many = new Set([...E.ins.filter((e) => e.n > 1).map((e) => "src:" + e.i), ...E.outs.filter((e) => e.n > 1).map((e) => "out:" + e.i)]), nodes = [...side(E.ins, "src"), ...D.joints.map((j) => { const n = D.more.get(j.id), w = n ? widthOf(moreText(n), 13, 550) : 0; return { id: j.id, w: sz, h: n ? 50 : sz, text: n ? { top: 27, w } : null, ins: (k) => Array.from({ length: k }, (_, i) => [0, k === 1 ? 12 : 4 + (16 * i) / (k - 1)]), outs: (k) => Array.from({ length: k }, (_, i) => [sz, k === 1 ? 12 : 4 + (16 * i) / (k - 1)]) }; }), ...side(E.outs, "out")];
-      const base = { W, H, padT: TOP, padB: 30, x0: 20, x0Max: 40, track: 12, stub: 14, arrow: 20, maxPitch: 260, branch: false, text: (t, net) => (many.has(t.node) || many.has(net.from) ? null : fmt(t.rate, 3)), width: (t) => widthOf(t, 12.5, 600) };
-      let L = null;
-      for (const o of [{ gutter: 92, gapY: 30, gaps: [60, 44, 30], right: 76 }, { gutter: 64, gapY: 24, gaps: [36, 24], right: 60 }, { gutter: 48, gapY: 24, gaps: [36, 24], right: 50 }, { gutter: 40, gapY: 24, gaps: [36, 24], right: 44, track: 10, stub: 10 }]) { L = sheetLayout(nodes, nets, { ...base, ...o }); if (L.W <= W + 0.5) break; }
-      for (const n of nodes) if (n.e) { n.e.el.style.setProperty("top", Math.round(L.pos.get(n.id).y - TOP) + "px"); }
-      return { kind: "wide", small: false, S: 1, k: 1, W: L.W, H: L.H, cap: b.capacity, plates: [], segs: L.segs, squares: L.squares, labels: L.labels, pos: L.pos, els: D.joints.flatMap((j) => { const p = L.pos.get(j.id), n = D.more.get(j.id); return [[joint(j), p.x, p.y], ...(n ? [[h("button", { type: "button", class: "text moreb", "data-open": j.id, text: moreText(n) }), p.x, p.y + 25]] : [])]; }) };
+      const m = splitModel(b, D, { ins: E.ins.map((e) => ({ ...e, h: e.el.offsetHeight, port: port(e) })), outs: E.outs.map((e) => ({ ...e, h: e.el.offsetHeight, port: port(e) })) }, { W, H, top: TOP });
+      for (const [l, k] of [[E.ins, "src:"], [E.outs, "out:"]]) for (const e of l) e.el.style.setProperty("top", Math.round(m.pos.get(k + e.i).y - TOP) + "px");
+      return { ...m, els: D.joints.flatMap((j) => { const p = m.pos.get(j.id), n = D.more.get(j.id); return [[joint(j), p.x, p.y], ...(n ? [[h("button", { type: "button", class: "text moreb", "data-open": j.id, text: moreText(n) }), p.x, p.y + 25]] : [])]; }) };
     }
     function splitTall(D, nets, E, W) {
       const to = (id) => nets.filter((n) => n.from === id).map((n) => n.to[0].node), nameOf = (id) => (id.startsWith("out:") ? E.outs.find((e) => "out:" + e.i === id)?.x : null);
