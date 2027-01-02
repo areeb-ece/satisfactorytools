@@ -2,7 +2,7 @@
 import { h, clear, load, save, num, segField, itemPicker, itemLink, table, card, toolHead, toast, field, btn } from "../ui.js";
 import { itemName, buildings, fmt, mw, unit, defaultRecipes, recipesMaking } from "../lib/game.js";
 import { compare } from "../lib/compare.js";
-import { recipeSet, enableRecipe, DEFAULTS as PLANNER } from "./planner.js";
+import { recipeSet, enableRecipe, savedPlan } from "./planner.js";
 
 const KEY = "compare";
 
@@ -22,7 +22,7 @@ export default {
       save(KEY, st);
       clear(out);
       if (!st.item || !recipesMaking(st.item).length) return out.append(card(null, h("div", { class: "empty" }, h("b", { text: "Nothing to compare" }), h("p", { text: "Pick an item that a machine makes." }))));
-      const base = st.base === "planner" ? recipeSet(load("planner", PLANNER)) : defaultRecipes();
+      const base = st.base === "planner" ? recipeSet(savedPlan()) : defaultRecipes();
       const rows = compare(st.item, base, st.rate || 1).sort((a, b) => (a.ok === b.ok ? (a.rawTotal ?? 0) - (b.rawTotal ?? 0) : a.ok ? -1 : 1));
       const ok = rows.filter((r) => r.ok);
       const best = (k) => Math.min(...ok.map((r) => r[k]));

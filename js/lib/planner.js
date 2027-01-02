@@ -51,14 +51,13 @@ export function plan({ targets, inputs = [], without = [], recipes, objective = 
     const r = recipeById[id];
     if (r) for (const [o] of r.out) (makers.get(o) ?? makers.set(o, []).get(o)).push(r);
   }
-  const used = [], seen = new Set(), queue = targets.map((t) => t.item), missing = [];
+  const used = [], seen = new Set(), queue = targets.map((t) => t.item);
   const visited = new Set();
   while (queue.length) {
     const it = queue.pop();
     if (visited.has(it)) continue;
     visited.add(it);
     const ms = makers.get(it) ?? [];
-    if (!ms.length && !supply.has(it)) missing.push(it);
     for (const r of ms) {
       if (seen.has(r.id)) continue;
       seen.add(r.id);
@@ -67,11 +66,12 @@ export function plan({ targets, inputs = [], without = [], recipes, objective = 
     }
   }
   // Anything on the way that can't be made from raw materials with these recipes?
-  // (Standard recipes alone loop: Turbofuel only comes from alternates.)
+  // (Standard recipes alone loop: Turbofuel only comes from alternates.) Only the targets
+  // count: a recipe that's on but can't run is no matter while another makes its product.
   const can = makeable(recipes, supply);
   const stuck = targets.map((t) => t.item).filter((it) => !can.has(it));
-  if (missing.length || stuck.length) {
-    const what = [...new Set([...stuck, ...missing])];
+  if (stuck.length) {
+    const what = [...new Set([...stuck, ...deadEnds(stuck, can, makers)])];
     const fix = unlocks(stuck, recipes, supply);
     return {
       status: "missing", missing: what, suggest: fix,
@@ -209,6 +209,21 @@ function makeable(enabled, supply) {
     }
   }
   return can;
+}
+
+// The parts that stop these items: followed back through what can't be made, the ones
+// nothing turned on makes at all.
+function deadEnds(stuck, can, makers) {
+  const out = [], seen = new Set(), queue = [...stuck];
+  while (queue.length) {
+    const it = queue.pop();
+    if (can.has(it) || seen.has(it)) continue;
+    seen.add(it);
+    const ms = makers.get(it) ?? [];
+    if (!ms.length) out.push(it);
+    for (const r of ms) for (const [i] of r.in) queue.push(i);
+  }
+  return out;
 }
 
 // Single recipes (usually alternates) that, turned on, would let every stuck item be made.

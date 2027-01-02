@@ -4,6 +4,7 @@
 import { h, clear, load, save, drop, seg, segField, select, itemRows, itemLink, rate, stat, table, toolHead, toast, btn, closeBtn, fold, icon } from "../ui.js";
 import { recipes, recipeById, buildings, items, itemName, fmt, pct, mw, carrier, defaultRecipes, isConversion, D, BELTS, unit } from "../lib/game.js";
 import { plan, distribution, OBJECTIVES } from "../lib/planner.js";
+import { readPlan } from "../lib/saved.js";
 import { factoryDiagram } from "../graph.js";
 
 const KEY = "planner";
@@ -21,6 +22,9 @@ export const DEFAULTS = {
 /** The fastest belt a saved plan may use, per minute. */
 const capOf = (st) => BELTS[st.belt >= 0 && st.belt < BELTS.length ? st.belt : BELTS.length - 1].rate;
 
+/** The plan saved in this browser, or the starting example. */
+export const savedPlan = () => readPlan(load(KEY, DEFAULTS), DEFAULTS) ?? structuredClone(DEFAULTS);
+
 /** The recipe set a saved plan uses. */
 export function recipeSet(st) {
   const set = defaultRecipes();
@@ -30,7 +34,7 @@ export function recipeSet(st) {
 }
 /** Turn one recipe on for the planner (used by other tools). */
 export function enableRecipe(id) {
-  const st = load(KEY, DEFAULTS);
+  const st = savedPlan();
   if (defaultRecipes().has(id)) st.off = st.off.filter((x) => x !== id);
   else if (!st.alts.includes(id)) st.alts.push(id);
   delete st.fresh;
@@ -38,7 +42,7 @@ export function enableRecipe(id) {
 }
 /** Replace the planner's products (used by the milestone list). */
 export function setTargets(targets) {
-  const st = load(KEY, DEFAULTS);
+  const st = savedPlan();
   keep(st);
   st.targets = targets;
   st.fresh = true;
@@ -55,7 +59,7 @@ function keep(st) {
   save(LAST, st);
   return true;
 }
-const kept = () => { const p = load(LAST, {}); return Array.isArray(p.targets) ? { ...DEFAULTS, ...p } : null; };
+const kept = () => readPlan(load(LAST, {}), DEFAULTS);
 
 const encode = (o) => btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const decode = (t) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))));
@@ -70,11 +74,11 @@ export default {
   blurb: "Plan one factory for several products. Shared parts are made on one line each, raw materials are tallied, and every line's output is rationed between its consumers with a splitter plan.",
   workspace: true,
   mount(view, args, params) {
-    let st = load(KEY, DEFAULTS);
+    let st = savedPlan();
     if (params.get("p")) {
       try {
-        const p = decode(params.get("p"));
-        const next = { ...DEFAULTS, ...p, tab: st.tab, fresh: true };
+        const next = { ...readPlan(decode(params.get("p")), DEFAULTS), tab: st.tab, fresh: true };
+        if (!next.targets) throw new Error("not a plan");
         const had = bare(next) !== bare(st) && keep(st);
         st = next;
         save(KEY, st);
