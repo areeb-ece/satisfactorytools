@@ -118,7 +118,7 @@ export function menu(word, list) {
   const d = h("details", { class: "menu" }, h("summary", null, word, icon("chevron")));
   const panel = h("div", null);
   d.append(panel);
-  d.set = (l) => panel.replaceChildren(...l.map(([t, run]) => h("button", { type: "button", text: t, on: { click: () => { d.open = false; run(); } } })));
+  d.set = (l) => panel.replaceChildren(...l.map(([t, run]) => h("button", { type: "button", text: t, on: { click: () => { d.open = false; d.querySelector("summary").focus(); run(); } } })));
   d.set(list);
   d.addEventListener("keydown", (e) => { if (e.key === "Escape" && d.open) { e.stopPropagation(); d.open = false; d.querySelector("summary").focus(); } });
   const out = (e) => { if (!d.isConnected) return document.removeEventListener("pointerdown", out); if (d.open && !d.contains(e.target)) d.open = false; };
@@ -299,7 +299,7 @@ export function dialog(name, children, { cls = "", heading = true } = {}) {
   const dlg = h("dialog", { class: cls, "aria-label": heading ? null : name, "aria-labelledby": heading ? id : null },
     heading ? h("div", { class: "dlg-h" }, h("h2", { id, text: name }), closeBtn("Close", () => dlg.close())) : null, children);
   dlg.addEventListener("pointerdown", (e) => { if (e.target === dlg) { const r = dlg.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dlg.close(); } });
-  dlg.addEventListener("close", () => { dlg.remove(); if (back?.isConnected && !document.activeElement?.matches("input, select, [data-line]")) back.focus({ preventScroll: true }); });
+  dlg.addEventListener("close", () => { dlg.remove(); if (document.activeElement?.matches("input, select, [data-line]")) return; const at = back?.checkVisibility?.() === false ? back.closest("details")?.querySelector("summary") : back; if (at?.isConnected) at.focus({ preventScroll: true }); }); // opened from a menu that has shut: its name
   document.body.append(dlg);
   dlg.showModal();
   return dlg;

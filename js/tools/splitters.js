@@ -118,11 +118,11 @@ export default {
       } else {
         const n = b.splitters + b.mergers, count = (k, w) => h("span", null, h("b", { text: fmt(k, 0) }), u(plural(w, k))), busy = beltFor(st.item, b.busiest, b.capacity);
         read.replaceChildren(staleTag("Last valid build"), h("span", { class: "totals" }, b.liquid ? count(n, "pipe junction") : [count(b.splitters, "splitter"), count(b.mergers, "merger")]),
-          h("span", { class: "would", text: b.off ? `Not exact, up to ${fmt(b.off, 3)} ${perMin(st.item)} off` : "Exact" }), h("span", { class: "busy" }, "Busiest ", h("span", { class: "n" }, h("b", { text: fmt(b.busiest, 3) }), " ", u(perMin(st.item))), `, ${busy.name}`));
+          h("span", { class: "would", text: b.off ? `Not exact, up to ${fmt(b.off, 4)} ${perMin(st.item)} off` : "Exact" }), h("span", { class: "busy" }, "Busiest ", h("span", { class: "n" }, h("b", { text: fmt(b.busiest, 4) }), " ", u(perMin(st.item))), `, ${busy.name}`));
         const all = steps(b);
         list.replaceChildren(h("h2", { text: "Build it" }), all.length > 600 ? h("p", { text: `${fmt(all.length, 0)} steps are too many to list.` }) : h("ol", null, all.map((x) => { const c = h("input", { type: "checkbox" }); c.checked = S.done.has(x.id); c.addEventListener("change", () => { if (c.checked) S.done.add(x.id); else S.done.delete(x.id); }); return h("li", { "data-step": x.id }, h("label", null, c, h("span", null, h("b", { text: x.name }), " takes " + x.text))); })));
         list.hidden = !all.length;
-        view.imageInfo = () => ({ title: `${fmt(b.total, 3)} ${perMin(st.item)} of ${itemName(st.item)}, split ${outs.length} way${outs.length === 1 ? "" : "s"}`, sub: `${b.liquid ? `${n} pipe junctions` : `${b.splitters} ${plural("splitter", b.splitters)}, ${b.mergers} ${plural("merger", b.mergers)}`}, ${b.off ? "not exact" : "exact"}, ${b.liquid ? "pipes" : BELTS[st.belt].name.replace("Belt ", "") + " belts"}`, split: b, own: ui.own, opened: S.opened, steps: all.length <= 120 ? all : null });
+        view.imageInfo = () => ({ title: `${fmt(b.total, 4)} ${perMin(st.item)} of ${itemName(st.item)}, split ${outs.length} way${outs.length === 1 ? "" : "s"}`, sub: `${b.liquid ? `${n} pipe junctions` : `${b.splitters} ${plural("splitter", b.splitters)}, ${b.mergers} ${plural("merger", b.mergers)}`}, ${b.off ? "not exact" : "exact"}, ${b.liquid ? "pipes" : BELTS[st.belt].name.replace("Belt ", "") + " belts"}`, split: b, own: ui.own, opened: S.opened, steps: all.length <= 120 ? all : null });
       }
       draw();
       back.show();
@@ -146,7 +146,7 @@ export default {
         const g = group(l), keys = new Set(g.map((x) => x.key));
         for (const [k, el] of map) if (!keys.has(k)) { el.remove(); map.delete(k); }
         for (const e of g) { let el = map.get(e.key); if (!el) { el = block(e.x, e.i, kind); map.set(e.key, el); box.append(el); } e.el = el; if (el.rm) el.rm.hidden = l.length < 2; const r = b.error ? null : kind === "in" ? { rate: e.x.rate, belts: b.inBelts[e.i] } : b.got[e.i];
-          el.got.replaceChildren(...(!r ? [] : kind === "in" ? [e.n > 1 || !ui.own ? h("span", { class: "n" }, h("b", { text: fmt(r.rate, 3) }), " ", u(perMin(st.item) + (e.n > 1 ? " each" : ""))) : "", r.belts > 1 ? `On ${r.belts} ${b.liquid ? "pipes" : "belts"}` : ""] : [e.n > 1 ? "" : r.share + ", ", h("span", { class: "n" }, h("b", { text: fmt(r.rate, 3) }), " ", u(perMin(st.item) + (e.n > 1 ? " each" : ""))), r.belts > 1 ? `, on ${r.belts} ${b.liquid ? "pipes" : "belts"}` : ""])); }
+          el.got.replaceChildren(...(!r ? [] : kind === "in" ? [e.n > 1 || !ui.own ? h("span", { class: "n" }, h("b", { text: fmt(r.rate, 4) }), " ", u(perMin(st.item) + (e.n > 1 ? " each" : ""))) : "", r.belts > 1 ? `On ${r.belts} ${b.liquid ? "pipes" : "belts"}` : ""] : [e.n > 1 ? "" : r.share + ", ", h("span", { class: "n" }, h("b", { text: fmt(r.rate, 4) }), " ", u(perMin(st.item) + (e.n > 1 ? " each" : ""))), r.belts > 1 ? `, on ${r.belts} ${b.liquid ? "pipes" : "belts"}` : ""])); }
         return g;
       };
       return { ins: put(ins, ui.src, ui.srcs, "in"), outs: put(outs, ui.out, ui.prods, "out") };
@@ -183,11 +183,11 @@ export default {
     function splitTall(D, nets, E, W) {
       const to = (id) => nets.filter((n) => n.from === id).map((n) => n.to[0].node), nameOf = (id) => (id.startsWith("out:") ? E.outs.find((e) => "out:" + e.i === id)?.x : null);
       const nm = (id) => { const o = nameOf(id); return o ? o.group ?? (o.label || "an output") : b.joints.get(id).name; };
-      const rows = [...E.ins.map((e) => ({ id: "src:" + e.i, src: true, name: e.x.group ?? (e.x.label || "Input " + (e.i + 1)), sub: [`${fmt(e.x.rate, 3)} ${perMin(st.item)}`] })), ...D.joints.map((j) => ({ id: j.id, j, name: j.name, sub: ["To " + [...new Set(to(j.id).map(nm))].join(", ")], more: D.more.get(j.id) })),
-        ...E.outs.map((e) => { const g = b.got[e.i]; return { id: "out:" + e.i, out: true, name: e.x.group ?? (e.x.label || "Output " + (e.i + 1)), sub: [e.n > 1 ? `${fmt(g.rate, 3)} ${perMin(st.item)} each` : `${g.share}, ${fmt(g.rate, 3)} ${perMin(st.item)}`] }; })]
+      const rows = [...E.ins.map((e) => ({ id: "src:" + e.i, src: true, name: e.x.group ?? (e.x.label || "Input " + (e.i + 1)), sub: [`${fmt(e.x.rate, 4)} ${perMin(st.item)}`] })), ...D.joints.map((j) => ({ id: j.id, j, name: j.name, sub: ["To " + [...new Set(to(j.id).map(nm))].join(", ")], more: D.more.get(j.id) })),
+        ...E.outs.map((e) => { const g = b.got[e.i]; return { id: "out:" + e.i, out: true, name: e.x.group ?? (e.x.label || "Output " + (e.i + 1)), sub: [e.n > 1 ? `${fmt(g.rate, 4)} ${perMin(st.item)} each` : `${g.share}, ${fmt(g.rate, 4)} ${perMin(st.item)}`] }; })]
         .map((r) => { const nOut = nets.filter((n) => n.from === r.id).length, nIn = nets.filter((n) => n.to[0].node === r.id).length, symH = Math.max(24, nIn * 15); return { ...r, nOut, nIn, symH, h: Math.max(r.more ? 84 : 58, symH + 26 + 10 * Math.max(0, nOut - 1)), ins: (n) => (n === 1 ? [12] : Array.from({ length: n }, (_, i) => 4 + (i * (symH - 8)) / (n - 1))) }; });
-      const gap = Math.max(...nets.map((n) => widthOf(fmt(n.rate, 3), 12, 600))) + 18, T = tallLayout(rows, nets, { top: 16 }), G = T.count * T.pitch, xs = 16 + G + gap;
-      return { kind: "tall", W, H: T.height, k: 1, dp: 3, cap: b.capacity, xs, tx: xs + 44, sw: 24, sh: 24, z: 1, inX: 1, out0: 6, outStep: 6, rows: T.rows.map((r) => ({ ...r, start: r.y + r.symH / 2 + 8, bar: r.nIn > 1 ? [4, r.symH - 4] : null })), lanes: T.lanes.map((l) => ({ ...l, x: 12 + G - l.lane * T.pitch - T.pitch / 2 })), short: [],
+      const gap = Math.max(...nets.map((n) => widthOf(fmt(n.rate, 4), 12, 600))) + 18, T = tallLayout(rows, nets, { top: 16 }), G = T.count * T.pitch, xs = 16 + G + gap;
+      return { kind: "tall", W, H: T.height, k: 1, dp: 4, cap: b.capacity, xs, tx: xs + 44, sw: 24, sh: 24, z: 1, inX: 1, out0: 6, outStep: 6, rows: T.rows.map((r) => ({ ...r, start: r.y + r.symH / 2 + 8, bar: r.nIn > 1 ? [4, r.symH - 4] : null })), lanes: T.lanes.map((l) => ({ ...l, x: 12 + G - l.lane * T.pitch - T.pitch / 2 })), short: [],
         els: T.rows.flatMap((r) => [[r.j ? joint(r.j) : h("span", { class: "jn end" }), xs, r.y + (r.symH - 24) / 2], [h("span", { class: "jt" }, h("b", { text: r.name }), h("span", { text: r.sub[0] }), r.more ? h("button", { type: "button", class: "text moreb", "data-open": r.id, text: moreText(r.more) }) : null), xs + 44, r.y - 8]]) };
     }
 

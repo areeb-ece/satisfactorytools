@@ -38,7 +38,7 @@ export default {
           { head: "Generator and fuel", cell: (o) => [h("b", { text: short(GENERATORS[o.gen].name) }), h("span", { class: "two-l", text: itemName(o.fuel) })] },
           { head: "Build", n: true, cell: (o) => h("b", { text: made ? fmt(o.exactly, 2) : fmt(o.n, 0) }) },
           { head: "Clock", n: true, cell: (o) => pct(o.clock, 2) },
-          { head: "Waste", n: true, cell: (o) => (o.waste ? [rate(o.waste.item, o.waste.rate), h("span", { class: "two-l", text: itemName(o.waste.item) })] : "") },
+          { head: "Waste, /min", n: true, cell: (o) => (o.waste ? [h("b", { text: fmt(o.waste.rate) }), h("span", { class: "two-l", text: itemName(o.waste.item) })] : "") },
           { head: "Fuel", n: true, cell: (o) => rate(o.fuel, o.fuelRate) },
           { head: ["Water, ", h("span", { class: "u", text: "m³/min" })], n: true, cell: (o) => (o.water ? fmt(o.water) : "") },
           { head: "Water Extractors", n: true, cell: (o) => (o.water ? String(o.extractors) : "") },

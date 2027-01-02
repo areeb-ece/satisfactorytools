@@ -15,7 +15,7 @@
 // Belts that run backwards (a loop) drop to a bus under the sheet and come up again.
 
 /** Edges that close a cycle, found by depth-first search in node order. */
-function backEdges(ids, succs) {
+export function backEdges(ids, succs) {
   const state = new Map(), back = new Set();
   for (const root of ids) {
     if (state.has(root)) continue;
@@ -286,9 +286,17 @@ export function sheetLayout(nodes, nets, opts = {}) {
     };
     const turning = list.filter((t) => !t.straight || t.bus);
     turning.sort((a, b) => (b.y - mean(b.exits.map((e) => e.y)) > 0 ? a.y - b.y : b.y - a.y));
+    // Each track goes where it costs least among the others: swapping neighbours alone stops
+    // at a tie, with two belts left on one line.
+    const c = new Map(turning.map((a) => [a, new Map(turning.map((b) => [b, a === b ? 0 : cost(a, b)]))]));
     for (let round = 0, moved = true; moved && round < 30; round++) {
       moved = false;
-      for (let i = 0; i + 1 < turning.length; i++) if (cost(turning[i + 1], turning[i]) < cost(turning[i], turning[i + 1])) { [turning[i], turning[i + 1]] = [turning[i + 1], turning[i]]; moved = true; }
+      for (const t of turning.slice()) {
+        const i = turning.indexOf(t), rest = turning.filter((x) => x !== t);
+        let now = rest.reduce((s, x) => s + c.get(t).get(x), 0), best = Infinity, at = i, here = 0;
+        for (let p = 0; ; p++) { if (p === i) here = now; if (now < best) { best = now; at = p; } if (p === rest.length) break; now += c.get(rest[p]).get(t) - c.get(t).get(rest[p]); }
+        if (best < here) { rest.splice(at, 0, t); turning.splice(0, turning.length, ...rest); moved = true; }
+      }
     }
     list.turning = turning;
   }

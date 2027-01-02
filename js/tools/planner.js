@@ -118,7 +118,7 @@ export default {
         ui.srcs = h("div", { class: "blocks" }); ui.prods = h("div", { class: "blocks" });
         ui.blocks = { src: new Map(), out: new Map() };
         ui.example = h("span", { class: "exd", text: "Example plan" });
-        ui.level = toggle([{ value: "overview", label: "Overview" }, { value: "lines", label: "Lines" }], "overview", (v) => { S.level = v; refresh(); if (v === "lines") ui.sheet.box.scrollTo(ui.sheet.box.scrollWidth, ui.sheet.box.scrollTop); }, { label: "Detail", cls: "levels" });
+        ui.level = toggle([{ value: "overview", label: "Overview" }, { value: "lines", label: "Lines" }], "overview", (v) => { S.level = v; refresh(); if (v === "lines") openAt(); }, { label: "Detail", cls: "levels" });
         ui.key = h("div", { class: "keyat" });
         ui.box = h("div", { class: "sheet", "data-results": "" },
           h("section", { class: "edgeP in", "aria-label": "Comes in" }, btn("Add what you have", addInput, { kind: "add", cls: "top0" }), ui.srcs),
@@ -191,16 +191,16 @@ export default {
         const [s, ...more] = out.short, less = scaledDown(asked(st), out.short), up = raised(out.short);
         text = [`${itemName(s.item)} is ${fmt(s.need - s.limit)} `, u(perMin(s.item)), " short.", more.length ? ` ${names(more.map((x) => x.item))} ${more.length > 1 ? "are" : "is"} short too.` : ""];
         fix = [
-          btn(more.length ? `Raise ${more.length === 1 ? "both" : "all " + up.length} limits` : `Raise limit to ${fmt(up[0].rate, 4)}`, () => { for (const r of up) limitOf(r.item).rate = r.rate; edited(true); }, { kind: "main" }),
-          less ? btn(`Make ${fmt(Math.floor(less.share * 1000) / 10, 1)}% instead`, () => { st.targets = st.targets.map((t) => less.targets.find((x) => x.item === t.item) ? { ...t, rate: Math.floor(t.rate * less.share * 1e4 + 1e-6) / 1e4 } : t); edited(true); }) : null,
+          btn(more.length ? `Raise ${more.length === 1 ? "both" : "all " + up.length} limits` : `Raise limit to ${fmt(up[0].rate, 4)}`, () => { for (const r of up) limitOf(r.item).rate = r.rate; edited(true); ui.blocks?.src.get(s.item)?.querySelector("input")?.focus(); }, { kind: "main" }),
+          less ? btn(`Make ${fmt(Math.floor(less.share * 1000) / 10, 1)}% instead`, () => { st.targets = st.targets.map((t) => less.targets.find((x) => x.item === t.item) ? { ...t, rate: Math.floor(t.rate * less.share * 1e4 + 1e-6) / 1e4 } : t); edited(true); (view.querySelector("[data-product] input") ?? view.querySelector(".chg"))?.focus(); }) : null,
           btn("Use other recipes", () => chooser({ less: s.item })),
         ];
       } else {
         const via = out.missing.every((m) => out.stuck.includes(m)) ? "" : `, which ${names(out.stuck)} need${out.stuck.length > 1 ? "" : "s"}`;
         text = [`Nothing turned on makes ${names(out.missing, " or ")}${via}.`];
         fix = [
-          ...out.suggest.map((r, i) => btn("Turn on " + r.name, () => { setRecipe(st, r.id, true); edited(true); }, { kind: i ? "" : "main" })),
-          ...out.missing.slice(0, 2).map((m) => btn(`Add ${itemName(m)} as an input`, () => { if (!limitOf(m)) st.inputs.push({ item: m, rate: null }); edited(true); })),
+          ...out.suggest.map((r, i) => btn("Turn on " + r.name, () => { setRecipe(st, r.id, true); edited(true); ui.recipes.isConnected ? ui.recipes.focus() : view.querySelector(".chg")?.focus(); }, { kind: i ? "" : "main" })),
+          ...out.missing.slice(0, 2).map((m) => btn(`Add ${itemName(m)} as an input`, () => { if (!limitOf(m)) st.inputs.push({ item: m, rate: null }); edited(true); (view.querySelector(`[data-src="${m}"] input`) ?? view.querySelector("#result"))?.focus(); })),
         ];
       }
       const said = text.map((t) => (t instanceof Node ? t.textContent : t)).join("");
@@ -292,10 +292,13 @@ export default {
       const { items } = syncEdges(), list = S.as === "list", bank = !list && S.step === "machines" && S.chosen && flow;
       ui.box.classList.toggle("as-list", list);
       ui.list.hidden = !list; ui.sheet.box.hidden = list;
+      const at0 = scrollY, foot = list ? 0 : Math.max(0, (ui.key.querySelector("details[open]")?.offsetHeight ?? 0) + 14 - 46); // an open key of more than a row
+      ui.box.style.setProperty("--need", "0px");
       ui.example.hidden = list || !isExample(st) || !!bank;
-      const W = ui.mid.clientWidth, H = ui.mid.clientHeight;
+      const W = ui.mid.clientWidth;
+      let H = ui.mid.clientHeight - foot;
       if (!W) return;
-      ui.w = W; ui.h = H;
+      ui.w = W; ui.h = H + foot;
       ui.mid.setAttribute("aria-label", flow ? `Flow sheet. ${flow.lines.size} line${flow.lines.size === 1 ? "" : "s"}. Arrow keys move between them.` : "Flow sheet");
       let model = null, fits = true;
       const scale = (s) => ui.box.style.setProperty("--S", s);
@@ -306,8 +309,18 @@ export default {
       for (let t = 0; !at && t < 3; t++) { at = make(1, false, t); if (!at?.m.fits) at = null; }
       fits = !!at;
       if (!fits && S.level !== "lines") for (let t = 0; t < 4; t++) { at = make(1, true, t, t < 3); if (at?.m.fits) break; }
-      at ??= make(1, false, 0, false);
+      // A plan this size is always seen whole: the sheet gets taller than the window instead.
+      if (at && !at.m.fits && at.m.W <= W + 0.5 && flow.lines.size <= 60 && !list && !bank) {
+        ui.box.style.setProperty("--need", at.m.H + foot + "px");
+        ui.h = ui.mid.clientHeight; H = ui.h - foot;
+        at = make(1, true, 3, false);
+      }
+      if (!at) { H -= 46; at = make(1, false, 0, false); }
+      const over = !at.m.fits && !list && !bank;
+      ui.box.style.setProperty("--foot", (over ? 46 : 0) + foot + "px");
+      if (scrollY !== at0) scrollTo(0, at0);
       ui.level.hidden = fits || list || !!bank;
+      ui.box.classList.toggle("two", !ui.level.hidden);
       ui.level.set(S.level === "lines" ? "lines" : "overview");
       model = at.m;
       const E = at.E;
@@ -325,11 +338,22 @@ export default {
         const first = !ui.sheet.model;
         if (bank) model = bankModel({ res: out.res, flow, id: "m:" + S.chosen, W, H, cap: cap(), picks: sourcePicks() });
         ui.sheet.draw(model, { chosen: S.chosen, kept: S.kept, ghost: out.state === "limit" });
-        if (!fits && (first || ui.wasFit) && !bank) ui.sheet.box.scrollLeft = ui.sheet.box.scrollWidth;
+        ui.srcs.classList.toggle("ghost", out.state === "limit");
+        if (!fits && (first || ui.wasFit) && !bank) openAt();
         ui.wasFit = fits;
       }
       follow();
       drawKey(!list && !bank && flow ? true : false);
+    }
+    /** A plan too big to see whole opens at its products, where most of what makes them shows. */
+    function openAt() {
+      const m = ui.sheet.model, p = ui.sheet.box, vh = p.clientHeight, x0 = m.W - p.clientWidth;
+      const near = m.plates.filter((q) => q.x > x0), inView = (y, a, b) => a >= y && b <= y + vh;
+      const makers = flow.nets.flatMap((n) => n.to.filter((t) => t.out).map((t) => [near.find((q) => q.id === n.from), m.pos.get(t.node).y + m.ports.get(t.node)])).filter(([q]) => q);
+      // First of all a product beside the line that makes it, then as many lines as will show.
+      const seen = (y) => near.filter((q) => inView(y, q.y, q.y + q.sh)).length + (makers.some(([q, at]) => inView(y, q.y, q.y + q.sh) && inView(y, at, at)) ? 1000 : 0);
+      const tops = [0, ...near.flatMap((q) => [q.y - 48, q.y + q.sh + 48 - vh]), ...makers.map(([, at]) => at - 60)].map((y) => Math.max(0, y)).sort((a, b) => a - b);
+      p.scrollTo(p.scrollWidth, tops.reduce((a, b) => (seen(b) > seen(a) ? b : a)));
     }
     function drawTall() {
       const W = ui.vsheet.clientWidth;
@@ -350,14 +374,15 @@ export default {
       for (const n of nets) for (const r of [n.rate, ...n.to.map((t) => t.rate)]) { const b = beltFor(n.item, r, cap()); if (b.liquid) pipe = true; else marks.add(b.mark); if (b.count > 1) twice = true; }
       for (const n of nets) { if (n.to.length > 1) divides = true; if (n.spare > 1e-4) spare = true; }
       loop = (ui.sheet.model?.segs ?? []).some((s) => s.loop);
-      const line = (inner) => { const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.setAttribute("width", 40); svg.setAttribute("height", 12); svg.setAttribute("aria-hidden", "true"); svg.innerHTML = inner; return svg; };
+      const line = (inner) => { const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.setAttribute("width", 30); svg.setAttribute("viewBox", "5 0 30 12"); svg.setAttribute("height", 12); svg.setAttribute("aria-hidden", "true"); svg.innerHTML = inner; return svg; };
       const p = (w, extra = "", c = "belt") => `<path d="M0 6H40" stroke="var(--${c})" stroke-width="${w}" ${extra}/>`;
-      const li = [...[...marks].sort().map((n) => [p(WEIGHT[n]), "Belt Mk." + n]), twice && [p(11) + p(3, "", "panel"), "More than one belt"], pipe && [p(7) + p(3, "", "panel"), "Pipe"], divides && ui.wide && [p(2.5) + '<rect x="14" y="0" width="12" height="12" fill="var(--panel)" stroke="var(--belt)" stroke-width="2"/>', "Belt divides"], loop && [p(2.5, 'stroke-dasharray="8 5"'), "Loops back"], spare && ui.wide && ['<path d="M8 6H30M30 0V12" stroke="var(--warn)" stroke-width="2.5"/>', "Spare"]].filter(Boolean);
+      const li = [...[...marks].sort().map((n, i) => [p(WEIGHT[n]), (i ? "" : "Belt ") + "Mk." + n]), twice && [p(11) + p(3, "", "panel"), "Two or more belts"], pipe && [p(7) + p(3, "", "panel"), "Pipe"], divides && ui.wide && [p(2.5) + '<rect x="14" y="0" width="12" height="12" fill="var(--panel)" stroke="var(--belt)" stroke-width="2"/>', "Belt divides"], loop && [p(2.5, 'stroke-dasharray="8 5"'), "Loops back"], spare && ui.wide && ['<path d="M8 6H30M30 0V12" stroke="var(--warn)" stroke-width="2.5"/>', "Spare"]].filter(Boolean);
       const open = ui.key.querySelector("details")?.open ?? false, sig = li.map((x) => x[1]).join();
       if (ui.key.dataset.sig === sig && ui.key.firstChild) return;
       ui.key.dataset.sig = sig;
       const d = h("details", { class: "key" }, h("summary", { text: "Key" }), h("ul", null, li.map(([svg, t]) => h("li", null, line(svg), t))));
       d.open = open;
+      if (ui.wide) d.addEventListener("toggle", () => { if (d.isConnected && d.open !== open) drawSheet(); });
       d.addEventListener("keydown", (e) => { if (e.key === "Escape" && d.open) { e.stopPropagation(); d.open = false; d.querySelector("summary").focus(); } });
       ui.key.replaceChildren(d);
     }
@@ -366,14 +391,14 @@ export default {
     function drawList() {
       const res = out.res, was = ui.list.contains(document.activeElement) ? document.activeElement.dataset.line : null;
       if (!res) return clear(ui.list);
-      const amounts = (l, bold) => l.map(([i, n], k) => [k ? ", " : "", h("span", { class: "n" }, bold ? h("b", { text: fmt(n) }) : fmt(n), perMin(i) === "/min" ? "" : " m³", bold && k === 0 ? "" : " " + itemName(i))]);
+      const amounts = (l, bold) => l.map(([i, n], k) => [k ? ", " : "", h("span", { class: "n" }, bold ? h("b", { text: fmt(n) }) : fmt(n), perMin(i) === "/min" ? "" : " m³"), bold && k === 0 ? "" : " " + itemName(i)]);
       const th = (t, r, o) => h("th", { scope: "col", class: r ? "r" : null, ...o }, t);
       const tb = h("table", { class: "tbl list" }, h("thead", null, h("tr", null, th("Line"), th("Build", true, { colspan: 2 }), th("Clock", true), th("Power, MW", true), th("Takes, /min"), th("Makes, /min", true), th("Belt"))),
-        h("tbody", null, res.lines.map((L, i) => {
+        h("tbody", null, [...flow.lines.values()].map((L, i) => {
           const on = L.recipe.id === S.chosen, spare = flow.nets.filter((n) => n.from === lineId(L) && n.spare > 1e-4), b = beltFor(mainItem(L), L.out[0][1], cap());
           return h("tr", { class: on ? "on" : null, on: { click: () => choose(on ? null : L.recipe.id) } },
-            h("th", { scope: "row" }, h("button", { type: "button", "data-line": L.recipe.id, "aria-pressed": String(on), tabindex: (S.chosen ? on : i === 0) ? "0" : "-1", text: lineName(L) })),
-            h("td", { class: "r" }, h("b", { text: fmt(L.built, 0) })), h("td", { class: "bn", text: buildingName(L) }), h("td", { class: "r", text: pct(L.clock) }), h("td", { class: "r", text: fmt(L.power, 1) }),
+            h("th", { scope: "row", class: "w" }, h("button", { type: "button", "data-line": L.recipe.id, "aria-pressed": String(on), tabindex: (S.chosen ? on : i === 0) ? "0" : "-1", text: lineName(L) })),
+            h("td", { class: "r" }, h("b", { text: fmt(L.built, 0) })), h("td", { class: "bn w", text: buildingName(L) }), h("td", { class: "r", text: pct(L.clock) }), h("td", { class: "r", text: fmt(L.power, 1) }),
             h("td", { class: "w" }, amounts(L.in)), h("td", { class: "r w" }, amounts(L.out, true), spare.map((n) => h("span", { class: "w-tag", text: `${fmt(n.spare)}${perMin(n.item) === "/min" ? "" : " m³"} spare` }))), h("td", { text: b.text }));
         })));
       tb.addEventListener("keydown", (e) => {
@@ -501,7 +526,7 @@ export default {
           return fs;
         };
         const inPlan = hit.filter(([it]) => used.has(it)), rest = hit.filter(([it]) => !used.has(it));
-        body.replaceChildren(...[...(inPlan.length ? [h("h3", { text: "In this plan" }), ...inPlan.map(group)] : []), ...(rest.length ? [inPlan.length ? h("h3", { text: "Other items" }) : null, ...rest.map(group)] : [])].filter(Boolean), ...(hit.length ? [] : [h("p", { class: "none", text: only ? "" : `Nothing is called “${filter.value.trim()}”.` })]));
+        body.replaceChildren(...[...(inPlan.length ? [h("h3", { text: "In this plan" }), h("div", { class: "reccols" }, inPlan.map(group))] : []), ...(rest.length ? [inPlan.length ? h("h3", { text: "Other items" }) : null, h("div", { class: "reccols" }, rest.map(group))] : [])].filter(Boolean), ...(hit.length ? [] : [h("p", { class: "none", text: only ? "" : `Nothing is called “${filter.value.trim()}”.` })]));
       };
       filter.addEventListener("input", () => { only = null; draw(); });
       const every = (on) => { st.alts = on ? recipes.filter((r) => r.alt).map((r) => r.id) : []; if (!on) st.off = []; edited(true); draw(); };

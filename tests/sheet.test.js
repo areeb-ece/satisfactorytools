@@ -171,3 +171,23 @@ test("belts: one that runs straight across has no step in it", () => {
     assert.ok(L.segs.every((s) => s.x1 === s.x2 || s.y1 === s.y2));
   }
 });
+
+test("line order: each after everything that feeds it, except round a loop", () => {
+  const r = plan(ask({ targets: [{ item: "SpaceElevatorPart_9", rate: 20 }] })), flow = flowOf(r), at = new Map([...flow.lines.keys()].map((id, i) => [id, i]));
+  assert.equal(at.size, r.lines.length, "every line once");
+  const back = flow.nets.flatMap((n) => n.to.filter((t) => at.has(n.from) && at.has(t.node) && at.get(t.node) <= at.get(n.from)).map((t) => `${n.from} to ${t.node}`));
+  assert.deepEqual(back, ["m:AluminumScrap to m:AluminaSolution"], "only the water that goes round again runs backwards");
+});
+
+test("belts turning in one gap: two never lie on the same line", () => {
+  // Real builds, at the sizes the page gives them: 24 px pieces and an edge block per output.
+  const spread = (x) => (k) => Array.from({ length: k }, (_, i) => [x, k === 1 ? 12 : 4 + (16 * i) / (k - 1)]);
+  for (const outs of [[50, 122.5, 60], [60, 50, 122.5], [180, 120, 75], [3, 4, 5], [7, 11, 13, 17]]) for (const H of [380, 450, 520, 640]) {
+    const D = drawn(build(belts(outs.reduce((a, b) => a + b)), belts(...outs), { item: "IronRod", belt: 5 })), side = (k, y) => (n) => Array.from({ length: n }, (_, i) => [0, y + i * 13]);
+    const nodes = [{ id: "src:0", first: true, w: 0, h: 80, outs: side(0, 46) }, ...D.joints.map((j) => ({ id: j.id, w: 24, h: 24, ins: spread(0), outs: spread(24) })), ...outs.map((_, i) => ({ id: "out:" + i, last: true, w: 0, h: 107, gap: 6, ins: side(0, 42) }))];
+    const nets = D.edges.map((e) => ({ id: e.key, from: e.from, rate: e.rate, to: [{ key: e.key, node: e.to, rate: e.rate }] }));
+    const L = sheetLayout(nodes, nets, { W: 772, H, padT: 44, padB: 30, x0: 20, x0Max: 40, track: 12, stub: 14, arrow: 20, maxPitch: 260, gutter: 48, gapY: 24, gaps: [36, 24], right: 50, width: (t) => t.length * 8 });
+    const flat = L.segs.filter((s) => s.y1 === s.y2).map((s) => [s.keys.join(), Math.min(s.x1, s.x2), Math.max(s.x1, s.x2), s.y1]);
+    for (const a of flat) for (const b of flat) if (a[0] < b[0]) assert.ok(Math.abs(a[3] - b[3]) >= 3 || Math.min(a[2], b[2]) - Math.max(a[1], b[1]) < 1, `${outs} at ${H}: ${a} over ${b}`);
+  }
+});

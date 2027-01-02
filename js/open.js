@@ -16,10 +16,13 @@ export const TOOL_DEFAULTS = {
 /** Floats from the solver, tidied to what a box can show. */
 export const tidy = (n) => Math.round(n * 1e6) / 1e6;
 
+/** A clock as the game takes it: four decimals, never short of what's needed. */
+export const clockBox = (c) => Math.ceil(c * 1e6 - 1e-4) / 1e4;
+
 const put = (tool, values, hash = "#/" + tool) => { carry(tool, TOOL_DEFAULTS[tool], values); go(hash); };
 /** Open a tool filled in from one line of the plan. */
 export const fromLine = {
-  overclock: (L) => ({ item: mainItem(L), recipe: L.recipe.id, target: tidy(L.out[0][1]), sloops: 0, clock: tidy(L.clock * 100) }),
+  overclock: (L) => ({ item: mainItem(L), recipe: L.recipe.id, target: tidy(L.out[0][1]), sloops: 0, clock: clockBox(L.clock) }),
   compare: (L) => ({ item: mainItem(L), rate: tidy(L.out[0][1]), base: "planner" }),
   logistics: (L) => ({ item: mainItem(L), target: tidy(L.out[0][1]), dItem: mainItem(L) }),
   sink: (L) => ({ list: [{ item: mainItem(L), rate: tidy(L.out[0][1]) }] }),

@@ -2,11 +2,23 @@
 // and one net of belts per thing a line makes. Also the plan's own diagnosis when it can't
 // be made. Pure, no DOM.
 import { plan } from "./planner.js";
+import { backEdges } from "./sheetlayout.js";
 import { D, recipes as ALL, recipeById, recipesMaking, carrier, isLiquid, items, buildings } from "./game.js";
 
 export const lineId = (L) => "m:" + L.recipe.id;
 export const mainItem = (L) => L.recipe.out[0][0];
 const nodeOf = (end, item) => (end.kind === "line" ? lineId(end.line) : end.kind === "target" ? "out:" + item : end.kind === "surplus" ? "spare" : "src:" + item);
+
+/** The lines so that each comes after everything that feeds it, loops aside. */
+export function inOrder(res) {
+  const ids = res.lines.map(lineId), takers = new Map(ids.map((i) => [i, []]));
+  res.flows.forEach((f, k) => { if (f.from.kind === "line" && f.to.kind === "line") takers.get(lineId(f.from.line)).push([lineId(f.to.line), k]); });
+  const back = backEdges(ids, takers), waits = new Map(ids.map((i) => [i, 0])), left = new Map(res.lines.map((L) => [lineId(L), L])), out = [];
+  const each = (id, d) => { for (const [to, k] of takers.get(id)) if (!back.has(k)) waits.set(to, waits.get(to) + d); };
+  for (const id of ids) each(id, 1);
+  while (left.size) { const id = [...left.keys()].find((i) => !waits.get(i)); out.push(left.get(id)); left.delete(id); each(id, -1); }
+  return out;
+}
 
 /**
  * @returns {{ lines: Map, nets: object[], sources: object[], products: string[] }}
@@ -14,7 +26,7 @@ const nodeOf = (end, item) => (end.kind === "line" ? lineId(end.line) : end.kind
  *   everything on the belt as it leaves, `spare` what nothing takes
  */
 export function flowOf(res) {
-  const lines = new Map(res.lines.map((L) => [lineId(L), L])), nets = new Map();
+  const lines = new Map(inOrder(res).map((L) => [lineId(L), L])), nets = new Map();
   for (const f of res.flows) {
     const from = nodeOf(f.from, f.item), id = from + ">" + f.item, node = nodeOf(f.to, f.item);
     if (!nets.has(id)) nets.set(id, { id, from, item: f.item, rate: 0, to: [], spare: 0, liquid: isLiquid(f.item) });

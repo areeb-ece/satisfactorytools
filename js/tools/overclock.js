@@ -2,7 +2,7 @@
 import { h, load, save, num, select, itemBox, field, btn, power, perMin, val, staleTag, markStale, symbol, recipesFor } from "../ui.js";
 import { recipeById, buildings, itemName, fmt, pct, MAX_CLOCK, settable } from "../lib/game.js";
 import { machineAt, layouts, fillLast } from "../lib/machines.js";
-import { TOOL_DEFAULTS, tidy, toPlanner, openLine } from "../open.js";
+import { TOOL_DEFAULTS, tidy, clockBox, toPlanner, openLine } from "../open.js";
 import { linesRail, planItems, lineOf, backs, facts, openIn, savePic, layout3 } from "../shape.js";
 import { carry, go } from "../plan.js";
 
@@ -47,8 +47,8 @@ export default {
       if (planned && !rows.some((x) => x.n === planned.built)) { const c = settable(planned.clock), m = machineAt(r, c, 0); rows.push({ n: planned.built, clock: c, shards: m.shards * planned.built, sloops: 0, power: m.power * planned.built, perMachine: m }); rows.sort((x, y) => x.n - y.n); }
       const most = Math.max(...rows.map((x) => x.power)), fl = fillLast(r, st.item, st.target, st.sloops);
       const was = out.contains(document.activeElement) ? document.activeElement.dataset.n : null;
-      const pick = (x) => { st.clock = tidy(x.clock * 100); clock.show(st.clock); persist(); run(); };
-      const on = (x) => Math.abs(x.clock * 100 - st.clock) < 1e-4;
+      const pick = (x) => { st.clock = clockBox(x.clock); clock.show(st.clock); persist(); run(); };
+      const on = (x) => Math.abs(clockBox(x.clock) - st.clock) < 1e-4;
       const th = (t, c) => h("th", { scope: "col", class: c }, t);
       const tb = h("table", { class: "octbl" }, h("thead", null, h("tr", null, th("Build"), th("Clock", "r"), th([h("span", { class: "full", text: "Power Shards" }), h("span", { class: "abbr", text: "Shards" })], "r"), st.sloops ? th([h("span", { class: "full", text: "Somersloops" }), h("span", { class: "abbr", text: "Sloops" })], "r") : null, th("Power, MW", "r"), h("td", { class: "full" }))),
         h("tbody", null, rows.map((x, i) => h("tr", { class: on(x) ? "on" : null, on: { click: () => pick(x) } },

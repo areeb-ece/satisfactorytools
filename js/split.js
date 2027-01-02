@@ -74,9 +74,9 @@ export function steps(b) {
   const into = by("to"), from = by("from");
   return [...b.joints.values()].map((j) => {
     const i = into.get(j.id) ?? [], o = from.get(j.id) ?? [];
-    const takes = join(i.map((e) => `${fmt(e.rate, 3)} from ${end(e.from)}${e.loop ? " (loops back)" : ""}`));
+    const takes = join(i.map((e) => `${fmt(e.rate, 4)} from ${end(e.from)}${e.loop ? " (loops back)" : ""}`));
     const same = o.every((e) => Math.abs(e.rate - o[0].rate) < 1e-9);
-    const gives = same && o.length > 1 ? `${fmt(o[0].rate, 3)} each to ${join(o.map((e) => end(e.to)))}` : join(o.map((e) => `${fmt(e.rate, 3)} to ${end(e.to)}`));
+    const gives = same && o.length > 1 ? `${fmt(o[0].rate, 4)} each to ${join(o.map((e) => end(e.to)))}` : join(o.map((e) => `${fmt(e.rate, 4)} to ${end(e.to)}`));
     return { id: j.id, name: j.name, text: `${takes}. Sends ${gives}.` };
   });
 }

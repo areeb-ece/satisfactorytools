@@ -2,6 +2,7 @@
 import { h, load, save, num, select, itemBox, itemLink, table, field, btn, perMin, staleTag, markStale } from "../ui.js";
 import { itemName, buildings, fmt, defaultRecipes, recipesMaking, items } from "../lib/game.js";
 import { compare } from "../lib/compare.js";
+import { machineCount } from "../lib/flow.js";
 import { TOOL_DEFAULTS, tidy, useRecipe } from "../open.js";
 import { linesRail, planItems, lineOf, backs, savePic, layout3 } from "../shape.js";
 import { recipeSet, savedPlan } from "../plan.js";
@@ -24,18 +25,18 @@ export default {
     function run() {
       pm.textContent = perMin(st.item);
       const per = perMin(st.item) === "/min" ? "each" : "per m³";
-      const rows = compare(st.item, st.base === "planner" ? recipeSet(savedPlan()) : defaultRecipes(), st.rate).sort((a, b) => (a.ok === b.ok ? (a.rawTotal ?? 0) - (b.rawTotal ?? 0) : a.ok ? -1 : 1));
+      const rows = compare(st.item, st.base === "planner" ? recipeSet(savedPlan()) : defaultRecipes(), st.rate).map((r) => (r.ok ? { ...r, build: machineCount(r.result) } : r)).sort((a, b) => (a.ok === b.ok ? (a.rawTotal ?? 0) - (b.rawTotal ?? 0) : a.ok ? -1 : 1));
       const ok = rows.filter((r) => r.ok), least = (k, r, dp) => { const min = Math.min(...ok.map((x) => x[k])), t = fmt(r[k], dp); return ok.length > 1 && r[k] <= min * (1 + 1e-9) ? [h("span", { class: "tag", text: "least" }), " ", h("b", { text: t })] : t; };
       const raws = [...new Set(ok.flatMap((r) => Object.keys(r.raw)))].filter((k) => k !== "Water").sort((a, b) => Math.max(...ok.map((r) => r.raw[b] ?? 0)) - Math.max(...ok.map((r) => r.raw[a] ?? 0)));
       const col = (head, cell, o) => ({ head, n: true, cell: (r) => (r.ok ? cell(r) : ""), ...o });
       const L = lineOf(st.item), now = new Set(L ? [L.recipe.id] : []);
       out.replaceChildren(h("p", { class: "stl" }, staleTag("Last valid comparison")), table([
-        { head: "Recipe", wrap: true, cell: (r) => [h("b", { text: r.recipe.name }), h("span", { class: "two-l", text: `${buildings[r.recipe.b].name}${r.recipe.alt ? "" : ", standard"}` }), now.has(r.recipe.id) ? h("span", { class: "tag", text: "In plan" }) : r.ok ? btn("Use in planner", () => { useRecipe(r.recipe, st.item, st.rate); run(); }, { kind: "text", label: `Use ${r.recipe.name} in planner` }) : null, r.ok ? null : h("span", { class: "err", text: r.message })] },
-        col(`Raw ${per}`, (r) => least("rawTotal", r, 3)), col("Power, MW", (r) => least("power", r, 1)), col("Machines", (r) => least("machines", r, 1)),
+        { head: "Recipe", wrap: true, cell: (r) => [h("b", { text: r.recipe.name }), h("span", { class: "two-l", text: `${buildings[r.recipe.b].name}${r.recipe.alt ? "" : ", standard"}` }), now.has(r.recipe.id) ? h("span", { class: "tag", text: "In plan" }) : r.ok ? btn("Use in planner", () => { useRecipe(r.recipe, st.item, st.rate); run(); }, { kind: "text", label: `Use in planner: ${r.recipe.name}` }) : null, r.ok ? null : h("span", { class: "err", text: r.message })] },
+        col(`Raw ${per}`, (r) => least("rawTotal", r, 3)), col("Power, MW", (r) => least("power", r, 1)), col("Machines", (r) => least("build", r, 0)),
         ...(ok.some((r) => r.water) ? [col(["Water ", h("span", { class: "u", text: "m³ " + per })], (r) => (r.water ? fmt(r.water, 2) : ""))] : []),
         ...(ok.some((r) => r.byproducts.length) ? [col(["Left over, ", h("span", { class: "u", text: "/min" })], (r) => (r.byproducts.length ? h("ul", null, r.byproducts.map((b) => h("li", null, fmt(b.rate, 1) + (perMin(b.item) === "/min" ? " " : " m³ "), itemLink(b.item)))) : ""))] : []),
         ...(raws.length > MANY ? [{ head: `Raw materials ${per}`, wrap: true, cell: (r) => (r.ok ? Object.entries(r.raw).filter(([k]) => k !== "Water").sort((a, b) => b[1] - a[1]).map(([k, n], i) => [i ? ", " : "", h("span", { class: "n" }, `${fmt(n, 3)} ${itemName(k)}`)]) : "") }]
-          : raws.map((k) => col(itemName(k), (r) => (r.raw[k] ? fmt(r.raw[k], 3) : "")))),
+          : raws.map((k) => col([itemName(k) + " ", h("span", { class: "u", text: per })], (r) => (r.raw[k] ? fmt(r.raw[k], 3) : "")))),
       ], rows, { cls: "cmpt" }));
       view.imageInfo = () => ({ title: `${itemName(st.item)}, ${fmt(st.rate)} ${perMin(st.item)}`, sub: st.base === "planner" ? "Everything else uses the plan’s recipes" : "Everything else uses standard recipes", tables: [out.querySelector("table")] });
       back.show();

@@ -2,7 +2,7 @@
 // to a tool's own numbers.
 import { h, btn, symbol, rove } from "./ui.js";
 import { current, ownOf, dropOwn, carried } from "./plan.js";
-import { mainItem, lineId } from "./lib/flow.js";
+import { mainItem, lineId, inOrder } from "./lib/flow.js";
 import { lineName } from "./sheet.js";
 import { openLine, takeBack } from "./open.js";
 export { lineId };
@@ -20,7 +20,7 @@ export function rail(entries, { example } = {}) {
 /** The plan's lines for one tool; pressing one fills the tool in from it. */
 export function linesRail(tool, { on = () => false, filter = () => true } = {}) {
   const p = current();
-  return rail((p.res?.lines ?? []).filter((L) => filter(L, p.res)).map((L) => ({ key: L.recipe.id, name: lineName(L), sym: L.recipe.b, count: L.built, on: on(L), run: () => openLine(tool, L, p.res) })), p);
+  return rail((p.res ? inOrder(p.res) : []).filter((L) => filter(L, p.res)).map((L) => ({ key: L.recipe.id, name: lineName(L), sym: L.recipe.b, count: L.built, on: on(L), run: () => openLine(tool, L, p.res) })), p);
 }
 /** Items the plan makes, for the top of an item search. */
 export const planItems = () => [...new Set((current().res?.lines ?? []).map(mainItem))];

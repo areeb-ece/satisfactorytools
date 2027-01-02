@@ -19,6 +19,8 @@ export default {
   mount(view) {
     const st = load(KEY, TOOL_DEFAULTS[KEY]);
     if (!EXTRACTORS[st.kind]) st.kind = "MinerMk2";
+    for (const k of ["clock", "wellClock"]) if (!(st[k] >= 1 && st[k] <= 250)) st[k] = 100;
+    for (const k of ["target", "count"]) if (!(st[k] > 0)) st[k] = TOOL_DEFAULTS[KEY][k];
     const persist = () => save(KEY, st);
     const read = h("div", { class: "read" }), main = h("div"), side = h("div", { class: "one-in", "data-results": "" }), out = h("div", { "data-results": "" }), fast = h("h2");
     const p = current(), plan = p.res ? mineable(p.res) : [];
@@ -67,7 +69,7 @@ export default {
           h("tbody", null, cs.map((c) => h("tr", null, h("th", { scope: "row", text: pct(c) }), purs.map(([id]) => cell(c, id)), h("td", { class: "r", text: fmt(extractor(st.kind, "normal", c).power, 1) }))))));
         fast.textContent = `One ${e.name} at ${pct(st.clock / 100)}`;
         const caps = liquid ? PIPES : BELTS;
-        side.replaceChildren(facts([["Out", rate(item, x.rate)], ["Power", power(x.power)], ["Power Shards", h("b", { text: String(x.shards) })]]),
+        side.replaceChildren(facts([...(st.count > 1 ? [["Out", rate(item, x.rate)], ["Power", power(x.power)]] : []), ["Power Shards", h("b", { text: String(x.shards) })]]),
           h("div", null, h("h3", { text: `Fastest clock that fits${e.purity ? `, ${st.purity} node` : ""}` }), facts(caps.map((c) => [c.name, h("b", { text: pct(clockForCap(st.kind, st.purity, c.rate), 2) })]))), savePic(view));
         view.imageInfo = () => ({ title: `${st.count} ${many(e.name, st.count)}, ${fmt(x.total)} ${pm}`, sub: `${itemName(item)}${e.purity ? `, ${st.purity} nodes` : ""}, ${pct(st.clock / 100)}, ${fmt(x.totalPower, 1)} MW`, tables: [out.querySelector("table")] });
       }

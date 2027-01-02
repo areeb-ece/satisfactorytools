@@ -91,7 +91,7 @@ function readCell(td, base) {
         if (text) l.push({ text, ...look });
         continue;
       }
-      if (n.nodeType !== 1 || n.matches(".vh, button:not(.pickc)")) continue;
+      if (n.nodeType !== 1 || n.matches(".vh, button:not(.pickc, .m)")) continue;
       if (n.matches("svg")) { if (n.dataset.sym) out.sym = { key: n.dataset.sym, count: n.textContent }; continue; }
       if (n.matches("br")) { fresh(); continue; }
       const cs = getComputedStyle(n);
@@ -214,7 +214,7 @@ function planPanels(info, W) {
   const one = (text, weight) => ({ lines: [[{ text, weight }]] });
   const list = tablePart(
     [{ head: [[{ text: "Line" }]] }, { head: [[{ text: "Build" }]] }, { head: [[{ text: "Clock" }]], end: true }, { head: [[{ text: "Power, MW" }]], end: true }, { head: [[{ text: "Takes, /min" }]] }, { head: [[{ text: "Makes, /min" }]] }, { head: [[{ text: "Belt" }]] }],
-    res.lines.map((L) => ({ cells: [one(lineName(L), 650), { lines: [[{ text: fmt(L.built, 0), weight: 650 }, { text: " " + buildingName(L) }]] }, one(pct(L.clock)), one(fmt(L.power, 1)),
+    [...flow.lines.values()].map((L) => ({ cells: [one(lineName(L), 650), { lines: [[{ text: fmt(L.built, 0), weight: 650 }, { text: " " + buildingName(L) }]] }, one(pct(L.clock)), one(fmt(L.power, 1)),
       { lines: pack(L.in.map(([i, n]) => [{ text: `${fmt(n)}${unitless(i)} ${itemName(i)}` }]), 250) },
       { lines: [...pack(L.out.map(([i, n], k) => [{ text: fmt(n), weight: 650 }, { text: unitless(i) + (k || i !== mainItem(L) ? " " + itemName(i) : "") }]).map((b) => b.filter((r) => r.text)), 180), ...flow.nets.filter((n) => n.from === lineId(L) && n.spare > 1e-4).map((n) => [{ text: `${fmt(n.spare)}${unitless(n.item)} spare`, tag: "warn", size: 12 }])] },
       one(beltFor(mainItem(L), L.out[0][1], cap).text)] })));
@@ -232,7 +232,7 @@ function splitPart(info, W, { rates }) {
   const block = (e, k) => {
     const g = b.got[e.i], ops = [], belts = k === "in" ? b.inBelts[e.i] : g.belts; let y = 15;
     for (const l of wrap(e.x.group ?? (e.x.label || (k === "in" ? "Input " : "Output ") + (e.i + 1)), 156, 15, 650)) { ops.push(T(0, y, l, 15, { weight: 650 })); y += 19; }
-    ops.push(...lineOps([...(k === "out" && e.n === 1 ? [{ text: g.share + ", " }] : []), ...num(fmt(k === "in" ? e.x.rate : g.rate, 3), pm + (e.n > 1 ? " each" : ""))], 0, y));
+    ops.push(...lineOps([...(k === "out" && e.n === 1 ? [{ text: g.share + ", " }] : []), ...num(fmt(k === "in" ? e.x.rate : g.rate, 4), pm + (e.n > 1 ? " each" : ""))], 0, y));
     if (belts > 1) { y += 18; ops.push(T(0, y, `on ${belts} ${b.liquid ? "pipes" : "belts"}`, 13)); }
     return { ...e, h: y + 6, port: y - 4, ops };
   };

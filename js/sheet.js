@@ -102,6 +102,8 @@ export function wideModel({ res, flow, W, H, S = 1, small = false, cap, ends, pa
 export function tallModel({ res, flow, W, cap, picks, short = [] }) {
   const sw = W < 340 ? 64 : 72, sh = sw * 0.625, z = sw / 96;
   const rates = flow.nets.flatMap((n) => n.to.map((t) => fmt(t.rate))), gap = Math.max(38, Math.ceil(Math.max(...rates.map((t) => widthOf(t, 12, 600)), 0)) + 17);
+  const fed = new Map();
+  for (const n of flow.nets) for (const t of n.to) fed.set(t.node, (fed.get(t.node) ?? 0) + 1);
   const build = (lanesW) => {
     const xs = 16 + lanesW + gap, tx = xs + sw + 12, max = Math.max(84, W - tx - 12);
     const rows = [
@@ -113,7 +115,11 @@ export function tallModel({ res, flow, W, cap, picks, short = [] }) {
         return { id: "src:" + r.item, src: r, item: r.item, sym: x ? x.by : null, count: x?.count, words: ws };
       }),
       ...[...flow.lines].map(([id, L]) => ({ id, L, sym: L.recipe.b, count: L.built, words: words(L, flow, cap, max, 1, { outs: true }), nOut: flow.nets.filter((n) => n.from === id && n.to.length).length })),
-    ].map((r) => ({ ...r, symH: sh, h: Math.max(76, sh + 31 + 10 * Math.max(0, (r.nOut ?? 1) - 1), 14 + r.words.reduce((t, w) => t + Math.round((SIZE[w.kind] ?? 13) * (LH[w.kind] ?? 1.34)), 0)), ins: (n) => (r.sym ? symbolOf(r.sym).ins(n).map(([, y]) => y * z) : [sh / 2]) }));
+    ].map((r) => {
+      // Belts in stand far enough apart for a rate over each, down a bar if the symbol is shorter.
+      const n = fed.get(r.id) ?? 0, own = r.sym ? symbolOf(r.sym).ins(n).map(([, y]) => y * z) : [], close = own.some((y, i) => i && y - own[i - 1] < 14.5), y0 = Math.max(3, sh / 2 - 7.5 * (n - 1)), symH = close ? Math.max(sh, y0 + 15 * (n - 1) + 2) : sh;
+      return { ...r, symH, bar: close ? [y0 - 2, y0 + 15 * (n - 1) + 2] : null, close: close ? y0 : null };
+    }).map((r) => ({ ...r, h: Math.max(76, r.symH + 31 + 10 * Math.max(0, (r.nOut ?? 1) - 1), 14 + r.words.reduce((t, w) => t + Math.round((SIZE[w.kind] ?? 13) * (LH[w.kind] ?? 1.34)), 0)), ins: (n) => (r.close != null ? Array.from({ length: n }, (_, i) => r.close + 15 * i) : r.sym ? symbolOf(r.sym).ins(n).map(([, y]) => y * z) : [sh / 2]) }));
     return { xs, tx, T: tallLayout(rows, flow.nets.filter((n) => n.to.some((t) => !t.out)).map((n) => ({ ...n, to: n.to.filter((t) => !t.out) })), { top: 16 }) };
   };
   let b = build(45);
@@ -205,7 +211,7 @@ function tallOps(m, marks) {
     }
     l.turns.forEach((t, i) => {
       if (on[i] !== pass) return;
-      const row = rowAt.get(t.node), ins = m.inX ? [[0]] : symbolOf(row.sym).ins(4), xe = m.xs + (m.inX ?? (ins[0]?.[0] ?? 2) * m.z);
+      const row = rowAt.get(t.node), ins = m.inX ? [[0]] : symbolOf(row.sym).ins(4), xe = m.xs + (m.inX ?? (row.close != null ? 0 : null) ?? (ins[0]?.[0] ?? 2) * m.z);
       const b = draw(hops(l.x, xe - 9, t.y, l), t.rate, pass, { loop: t.y < l.outY - 1 });
       out.push(head(xe, t.y, Math.min(b.w, 4), pass ? "belt" : "edge"));
       labels.push({ t: "text", rate: true, x: m.xs - 11, y: t.y - 5, text: fmt(t.rate, m.dp ?? 2), size: 12, weight: pass === 2 ? 700 : 600, color: pass ? "ink" : "ink-2", anchor: "end", halo: m.chosen === t.node ? "near" : "enamel" });

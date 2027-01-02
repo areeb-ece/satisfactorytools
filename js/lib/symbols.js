@@ -35,5 +35,5 @@ for (const k of ["MinerMk1", "MinerMk2", "MinerMk3"]) SYMBOLS[k] = SYMBOLS.Miner
 SYMBOLS.FrackingExtractor = SYMBOLS.Well;
 const ANY = SYMBOLS.ConstructorMk1;
 export const symbolOf = (key) => SYMBOLS[key] ?? (/^Generator/.test(key) ? gen : ANY);
-/** The count's size in the 96 by 60 box: 27, smaller for four digits and for more. */
-export const countSize = (text) => (String(text).length > 4 ? 21 : String(text).length > 3 ? 24 : 27);
+/** The count's size in the 96 by 60 box: 27, and smaller the longer it is. */
+export const countSize = (text) => (String(text).length > 7 ? 16 : String(text).length > 4 ? 21 : String(text).length > 3 ? 24 : 27);

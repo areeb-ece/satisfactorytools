@@ -93,7 +93,7 @@ try {
     await page.waitForTimeout(400);
     const all = await page.textContent(".splitmain");
     assert.ok(all.includes("14 Iron Ingot") && all.includes("16 Iron Rod") && all.includes("6 Iron Plate"), "every machine in and out");
-    assert.match(all, /16 Iron Rod14\.531\s*\/min each/, "each rod constructor gets its 31/880");
+    assert.match(all, /16 Iron Rod14\.5313\s*\/min each/, "each rod constructor gets its 31/880");
     assert.match(await page.textContent(".splitmain .read"), /Exact(?! )/, "exactly");
     assert.ok(await page.locator(".jn[data-j]").count() > 10, "drawn splitter by splitter");
     await page.screenshot({ path: path.join(SHOTS, `${tag}-splitters-all.png`) });

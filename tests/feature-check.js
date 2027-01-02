@@ -564,7 +564,7 @@ for (const [w, h, t] of [[1360, 900, "desktop"], [390, 844, "phone"]].filter((x)
     const main = () => text(".splitmain");
     ok(/31\/55, 232\.5/.test(await main()) && /24\/55, 180/.test(await main()), "two lines: " + (await main()).slice(0, 300));
     await page.locator(".stages button", { hasText: "To 16 Iron Rod machines" }).click(); await wait(400);
-    ok(/14\.531\s*\/min each/.test(await main()) && /Exact/.test(await text(".splitmain .read")), "16 equal");
+    ok(/14\.5313\s*\/min each/.test(await main()) && /Exact/.test(await text(".splitmain .read")), "16 equal");
     await page.locator(".stages button", { hasText: "One build for all 22" }).click(); await wait(400);
     ok((await main()).includes("14 Iron Ingot") && /Exact/.test(await text(".splitmain .read")), "all 22");
   });
@@ -585,7 +585,7 @@ for (const [w, h, t] of [[1360, 900, "desktop"], [390, 844, "phone"]].filter((x)
   });
   await check("items: Use in planner turns the recipe on and the item's others off, with Undo", async () => {
     await go("items/IronPlate", { fresh: true });
-    await press("Use Coated Iron Plate in planner");
+    await press("Use in planner: Coated Iron Plate");
     await says("Now using Coated Iron Plate.");
     const s = await store("planner");
     ok(s.alts.length === 1 && s.off.includes("IronPlate"), "the plan uses it, and only it: " + JSON.stringify([s.alts, s.off]));
@@ -875,11 +875,77 @@ for (const [w, h, t] of [[1360, 900, "desktop"], [390, 844, "phone"]].filter((x)
     const r1 = await rows.count();
     ok(r0 === 25 && r1 > 0 && r1 < r0, `search ${r0} to ${r1}`);
   });
+  await check("a big plan: the recipe panel, the List, the sheet and the key all fit, rates stand apart", async () => {
+    await go("planner", { fresh: true });
+    await setStore("planner", { targets: [{ item: "SpaceElevatorPart_9", rate: 1 }] });
+    await go("planner");
+    const fits = (sel) => page.$eval(sel, (e) => e.scrollWidth <= e.clientWidth + 1);
+    await form();
+    await press("Standard recipes");
+    ok(await fits("dialog .recs"), "recipes only scroll down");
+    await page.keyboard.press("Escape");
+    await form(false);
+    if (!desktop) {
+      const r = await page.$$eval("#result svg text[text-anchor=end]", (l) => l.map((x) => +x.getAttribute("y")).sort((a, b) => a - b));
+      ok(r.length > 30 && r.every((y, i) => !i || y - r[i - 1] >= 12), "a rate never touches the next");
+      return;
+    }
+    for (const [vw, vh] of [[1360, 900], [1240, 800]]) {
+      await page.setViewportSize({ width: vw, height: vh }); await wait();
+      ok(await page.$eval(".pan", (p) => p.scrollWidth <= p.clientWidth + 1 && p.scrollHeight <= p.clientHeight + 1), `Overview shows all of it at ${vw}`);
+      await page.click(".key summary"); await wait(200);
+      const clear = await page.evaluate(() => { const k = document.querySelector(".key").getBoundingClientRect(), hit = (e) => { const r = e.getBoundingClientRect(); return r.right > k.left && r.left < k.right && r.bottom > k.top && r.top < k.bottom; }; return ![...document.querySelectorAll(".plate, .levels")].some(hit); });
+      ok(clear, `the open key covers nothing at ${vw}`);
+      await page.click(".key summary");
+      await press("List"); await wait(150);
+      ok(await fits(".listat"), `the List fits at ${vw}`);
+      await press("Sheet");
+    }
+    await page.setViewportSize({ width: w, height: h }); await wait();
+    await press("Lines"); await wait(150);
+    ok(await page.evaluate(() => { const p = document.querySelector(".pan").getBoundingClientRect(), r = document.querySelector('[data-line="SpaceElevatorPart_9"]').getBoundingClientRect(); return r.top >= p.top && r.bottom <= p.bottom && r.right <= p.right; }), "Lines opens at the product");
+  });
+  await check("focus isn't lost: after Save picture from a menu, and after a fix in the red bar", async () => {
+    await setStore("planner", { targets: [{ item: "ModularFrame", rate: 10 }], inputs: [{ item: "OreIron", rate: 200 }] });
+    await go("planner");
+    const lost = () => page.evaluate(() => document.activeElement === document.body);
+    await action("Save picture");
+    await page.keyboard.press("Escape"); await wait(150);
+    ok(!(await lost()), "after Save picture");
+    await form(false);
+    await page.locator(".fix .btn", { hasText: /^Make .* instead$/ }).click(); await wait(200);
+    ok(!(await lost()), "after Make less");
+  });
+  await check("a clock from the plan has the game's four decimals, and the picture has every count", async () => {
+    await go("planner", { fresh: true });
+    await line("Screw").click();
+    await press("Overclock"); await wait(200);
+    ok((await page.locator(".one .big input").inputValue()) === "94.2308", "the clock box: " + await page.locator(".one .big input").inputValue());
+    ok((await page.locator('.octbl tr.on [data-n="13"]').count()) === 1, "the plan's 13 are the chosen ones");
+    const svg = (await savePicture(["SVG"])).body.toString();
+    for (const n of await page.$$eval(".octbl [data-n]", (l) => l.map((x) => x.dataset.n))) ok(svg.includes(`>${n}</text>`), n + " machines in the picture");
+  });
+  await check("forced colours: what's chosen still stands out", async () => {
+    await page.emulateMedia({ forcedColors: "active" });
+    await go("overclock", { fresh: true });
+    const look = (sel) => page.$eval(sel, (e) => { const c = getComputedStyle(e); return [c.backgroundColor, c.color]; });
+    const [[bg, ink], [off]] = [await look(".octbl tr.on"), await look(".octbl tbody tr:not(.on)")];
+    ok(bg !== off && bg !== ink, `chosen row ${bg} on ${off}, text ${ink}`);
+    await go("extract");
+    ok((await look('.pickc[aria-pressed="true"]'))[0] !== (await look('.pickc[aria-pressed="false"]'))[0], "the chosen cell");
+    await page.emulateMedia({ forcedColors: "none" });
+  });
   await check("no sideways scrolling on any tool", async () => {
     for (const r of TOOLS) {
       await go(r);
       const [sw, iw] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
       ok(sw <= iw + 1, `${r} scrolls sideways (${sw} > ${iw})`);
+      if (desktop) continue;
+      for (const vw of [360, 700, 701, 720]) {
+        await page.setViewportSize({ width: vw, height: h }); await wait(80);
+        ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${r} scrolls sideways at ${vw}`);
+      }
+      await page.setViewportSize({ width: w, height: h });
     }
   });
   await check("no script errors, policy violations or outside requests", async () => { const csp = await seen.csp(); ok(!seen.errors.length && !seen.outside.length && !csp.length, [...seen.errors, ...seen.outside, ...csp].join(" | ")); });

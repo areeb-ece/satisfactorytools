@@ -1,6 +1,6 @@
 // Recipes & items: every item, what makes it and what uses it. A list and its details side by
 // side; on a phone, two screens.
-import { h, clear, table, btn, itemLink, perMin, power, WIDE, MID } from "../ui.js";
+import { h, clear, table, btn, itemLink, perMin, WIDE, MID } from "../ui.js";
 import { items, buildings, itemName, fmt, perMinute, basePower, recipesMaking, recipesUsing, D } from "../lib/game.js";
 import { useRecipe, toPlanner, TOOL_DEFAULTS } from "../open.js";
 import { carry, go } from "../plan.js";
@@ -71,11 +71,11 @@ export default {
 function recipeTable(rs, item) {
   const side = (r, k) => h("ul", null, perMinute(r)[k].map(([i, n]) => h("li", { class: "n" }, h("b", { text: fmt(n) }), perMin(i) === "/min" ? " " : " m³ ", i === item ? itemName(i) : itemLink(i))));
   return table([
-    { head: "Recipe", cell: (r) => [h("b", { text: r.name }), h("span", { class: "two-l", text: `${buildings[r.b].name}${r.alt ? ", alternate" : ""}` }), btn("Use in planner", () => useRecipe(r, item ?? r.out[0][0], perMinute(r).out.find(([o]) => o === (item ?? o))[1]), { kind: "text", label: `Use ${r.name} in planner` })] },
+    { head: "Recipe", cell: (r) => [h("b", { text: r.name }), h("span", { class: "two-l", text: `${buildings[r.b].name}${r.alt ? ", alternate" : ""}` }), btn("Use in planner", () => useRecipe(r, item ?? r.out[0][0], perMinute(r).out.find(([o]) => o === (item ?? o))[1]), { kind: "text", label: `Use in planner: ${r.name}` })] },
     { head: "Takes, /min", wrap: true, cell: (r) => (r.in.length ? side(r, "in") : "") },
     { head: "Makes, /min", wrap: true, cell: (r) => side(r, "out") },
-    { head: "Power", n: true, cell: (r) => (r.pw ? h("span", { class: "n" }, h("b", { text: `${fmt(r.pw[0])} to ${fmt(r.pw[1])}` }), " ", h("span", { class: "u", text: "MW" })) : power(basePower(r))) },
-    { head: "Cycle", n: true, cell: (r) => h("span", { class: "n" }, h("b", { text: fmt(r.time) }), " ", h("span", { class: "u", text: "s" })) },
+    { head: "Power, MW", n: true, cell: (r) => h("b", { text: r.pw ? `${fmt(r.pw[0])} to ${fmt(r.pw[1])}` : fmt(basePower(r), 1) }) },
+    { head: "Cycle, s", n: true, cell: (r) => h("b", { text: fmt(r.time) }) },
   ], [...rs].sort((a, b) => a.alt - b.alt || a.name.localeCompare(b.name)));
 }
 function itemDetail(id, view) {
