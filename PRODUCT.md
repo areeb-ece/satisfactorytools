@@ -29,36 +29,36 @@ exact answer without leaving the flow of the game.
   splitters, mergers and loops, drawn belt by belt. No belt is faster than the fastest the
   player can build, and the build with the fewest pieces found wins. The planner's splits use
   the same balancer.
-- Every tool saves as an image (PNG at 2–6× or SVG, any theme), with the PrereqFlow export's
-  choices of what to draw.
-- The factory diagram is the PrereqFlow chart: one card per machine, hover to trace, pin, highlight.
+- Every tool saves as a picture (PNG at 2 to 6 times or SVG, light or dark).
+- The plan is a flow sheet you type into: one equipment symbol per production line with the
+  number to build inside it, and each line opens into its machines.
+- The tools share one plan. A line opens in the overclock, splitter or recipe tools already
+  filled in.
 - Nothing leaves the browser: `connect-src 'none'`, no analytics; plans live in `localStorage`
   and shared plans travel inside the link.
 
 ## Operating Context
 
-- Static site, no build step, no framework: `index.html`, `css/style.css`, ES modules in `js/`.
-- Served by GitHub Pages at `/satisfactorytools/` on the portfolio's origin, and loads the shared
-  design system from `/design/` (tokens, components, theme, settings panel, night sky). A theme
-  picked on any of the four sites applies to all of them.
-- CI runs the unit tests and a Playwright browser check, offline and with the live `/design/`.
+- Static site, no build step, no framework: `index.html`, `css/`, ES modules in `js/`.
+- Served by GitHub Pages at `/satisfactorytools/` on the portfolio's origin. It has its own
+  design and loads nothing from the other sites. Only the light or dark choice is shared, through
+  the `design.settings` storage entry.
+- CI runs the unit tests and two Playwright checks.
 
 ## Capabilities and Constraints
 
-- Logic, data handling, storage keys (`satisfactorytools.*`), hash routes and behaviour are fixed;
-  design work restyles and reorganises only (confirmed 2026-10-20).
+- The sums, storage keys (`satisfactorytools.*`), share links and hash routes are fixed unless a
+  change is approved.
 - Strict CSP: no inline scripts or styles and no `style` attributes; styles go through classes or
   `el.style.setProperty`.
 - Game data is generated (`js/data.js`, from greeny/SatisfactoryTools, MIT); no game images.
-- Visual tokens and components come from the master files in `areeb-ece.github.io/public/design/`;
-  anything missing there is reported, not invented locally.
+- Design rules are in `CLAUDE.md`, tokens in `css/tokens.css`.
 
 ## Brand Commitments
 
-- Wordmark `SATISFACTORY/TOOLS`, "by areeb". Same family look as the portfolio, PrereqFlow and
-  OTU Calendar.
-- Text face Libre Franklin, loaded from the portfolio's `/fonts/` (decided 2026-10-20); mononoki
-  for figures, tables, the wordmark and chart cards.
+- Name "Satisfactory Tools", "By areeb" in the footer.
+- One typeface, Encode Sans, whose wide cuts carry names and numbers. Grey-green enamel, ink
+  outlines, and equipment symbols drawn for this site.
 - Independent fan project, not affiliated with Coffee Stain Studios; that line stays visible.
 - Voice: plain, short; says what a number means and where it comes from.
 
@@ -71,11 +71,11 @@ exact answer without leaving the flow of the game.
 
 1. Exact numbers first: the answer is the most prominent thing on every tool.
 2. Desktop beside the game: scanable at a glance, every control reachable by keyboard.
-3. One family: the shared design system decides the look; this site adds only what's tool-specific.
-4. Private and quiet: nothing external, motion that is subtle and can be switched off.
+3. One plan, ten tools: what a tool needs from the plan is already filled in.
+4. Private and quiet: nothing external, and nothing moves unless the person did something.
 
 ## Accessibility & Inclusion
 
-WCAG 2.2 AA: text contrast in every shared theme, visible focus on everything reachable, full
-keyboard use, `prefers-reduced-motion` and the settings panel's Animations switch stop motion,
-touch targets sized by the shared `--ctl-h*` scale on coarse pointers.
+WCAG 2.2 AA: text contrast in light and dark, visible focus on everything reachable, full
+keyboard use, `prefers-reduced-motion` stops motion, 44 px targets on touch layouts, a second cue
+beside every colour, and 400% zoom without sideways scrolling.

@@ -9,12 +9,14 @@ import { baseRate, machineAt, layouts, fillLast } from "../js/lib/machines.js";
 import { extractor, well, clockForCap, forTarget as minersFor } from "../js/lib/extract.js";
 import { burn, forTarget, fromSupply, geothermal } from "../js/lib/power.js";
 import { toWeights, splitPlan, network, rational, balance } from "../js/lib/belts.js";
-import { factoryGraph, balancerPlan, ratioLabel } from "../js/lib/factory.js";
-import { layout } from "../js/lib/flowlayout.js";
+import { flowOf, lineId, machineCount } from "../js/lib/flow.js";
+import { sheetLayout } from "../js/lib/sheetlayout.js";
+import { build } from "../js/split.js";
 import { train, carsFor, drone } from "../js/lib/logistics.js";
 import { couponCost, schedule, pointsPerMinute } from "../js/lib/sink.js";
 import { totals } from "../js/lib/milestones.js";
 import { compare } from "../js/lib/compare.js";
+import { readPlan } from "../js/lib/saved.js";
 
 const near = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)), `${a} ≉ ${b}`);
 const R = G.recipeById;
@@ -320,28 +322,40 @@ test("balance: the fewest splitters and mergers, every belt within the limit", (
   }
 });
 
-test("factory graph: a card per machine, exact splitters between them", () => {
-  const r = plan({ targets: [{ item: "ModularFrame", rate: 10 }, { item: "Rotor", rate: 10 }, { item: "IronPlateReinforced", rate: 5 }], recipes: G.defaultRecipes() });
-  const g = factoryGraph(r);
-  const machines = g.nodes.filter((n) => n.kind === "machine");
-  assert.equal(machines.length, r.lines.reduce((t, L) => t + L.built, 0));
+// The planner's default factory, whose numbers several tests share.
+const example = () => plan({ targets: [{ item: "ModularFrame", rate: 10 }, { item: "Rotor", rate: 10 }, { item: "IronPlateReinforced", rate: 5 }], recipes: G.defaultRecipes() });
+// Every machine making something in the plan, and every machine or product taking it.
+const perMachine = (r, item) => {
+  const e = r.balance.get(item), each = (l) => l.flatMap((x) => (x.kind === "line" ? Array(x.line.built).fill(x.rate / x.line.built) : [x.rate]));
+  const belts = (l) => each(l).map((rate) => ({ label: "", rate }));
+  return [belts(e.producers), belts(e.consumers)];
+};
+
+test("the plan as a sheet: a line per recipe, belts that add up, exact splits for every machine", () => {
+  const r = example(), flow = flowOf(r);
+  assert.equal(flow.lines.size, r.lines.length);
+  assert.equal(machineCount(r), r.lines.reduce((t, L) => t + L.built, 0));
+  assert.equal(machineCount(r), 61);
+  // Everything a line makes leaves it, and everything it takes arrives.
+  for (const L of r.lines) for (const [item, n] of L.out) near(flow.nets.filter((x) => x.from === lineId(L) && x.item === item).reduce((t, x) => t + x.to.reduce((a, y) => a + y.rate, 0) + x.spare, 0), n, 1e-9);
+  for (const L of r.lines) for (const [item, n] of L.in) near(flow.nets.filter((x) => x.item === item).flatMap((x) => x.to).filter((t) => t.node === lineId(L)).reduce((t, x) => t + x.rate, 0), n, 1e-9);
   // Iron ingots: 14 smelters merge, then split between 6 plate and 16 rod constructors.
-  const ing = g.nodes.find((n) => n.id === "bal:IronIngot");
-  assert.equal(ing.ins.length, 14);
-  assert.equal(ing.outs.length, 22);
-  near(ing.ins.reduce((t, x) => t + x.rate, 0), ing.total, 1e-9);
-  const bp = balancerPlan(ing);
+  const [ins, outs] = perMachine(r, "IronIngot");
+  assert.equal(ins.length, 14);
+  assert.equal(outs.length, 22);
+  near(ins.reduce((t, x) => t + x.rate, 0), 412.5, 1e-9);
+  const bp = balance(ins.map((x) => x.rate), outs.map((x) => x.rate), { rel: 1e-7 });
   verifyBalance(bp);
   const g0 = bp.B.reduce((a, b) => gcdN(a, b), 0);
   assert.deepEqual([...new Set(bp.B.map((b) => b / g0))].sort((a, b) => b - a), [64, 31]);
-  assert.match(ratioLabel(bp.B.map((b) => b / g0)), /^(6×64 : 16×31|16×31 : 6×64)$/);
-  // Every edge's rate is conserved through every splitter card.
-  for (const b of g.nodes.filter((n) => n.kind === "bal")) {
-    near(g.edges.filter((e) => e.to === b.id).reduce((t, e) => t + e.rate, 0), g.edges.filter((e) => e.from === b.id).reduce((t, e) => t + e.rate, 0), 1e-9);
-  }
+  assert.deepEqual([bp.B.filter((b) => b / g0 === 64).length, bp.B.filter((b) => b / g0 === 31).length], [6, 16]);
+  // The build that's drawn says the same, and nothing is lost in any splitter or merger.
+  const b = build(ins, outs, { item: "IronIngot", belt: 5, tol: 1e-7 });
+  assert.equal(b.off, 0);
+  assert.deepEqual([...new Set(b.got.map((x) => x.share))].sort(), ["31/880", "4/55"]);
+  for (const id of b.joints.keys()) near(b.edges.filter((e) => e.to === id).reduce((t, e) => t + e.rate, 0), b.edges.filter((e) => e.from === id).reduce((t, e) => t + e.rate, 0), 1e-9);
   // One machine to one machine needs no splitter: a direct belt.
-  const lines = factoryGraph(r, { perMachine: false });
-  assert.equal(lines.nodes.filter((n) => n.kind === "machine").length, r.lines.length);
+  assert.equal(build([{ label: "", rate: 30 }], [{ label: "", rate: 30 }], { item: "IronIngot", belt: 5 }).joints.size, 0);
 });
 
 test("the fastest belt you can build: belt sizes and the planner's splitter builds stay within it", () => {
@@ -349,37 +363,48 @@ test("the fastest belt you can build: belt sizes and the planner's splitter buil
   assert.deepEqual([G.carrier("IronOre", 412.5, 270).name, G.carrier("IronOre", 412.5, 270).count], ["Belt Mk.3", 2]);
   assert.deepEqual([G.carrier("IronOre", 30, 60).name, G.carrier("IronOre", 30, 60).count], ["Belt Mk.1", 1]);
   assert.equal(G.carrier("Water", 500, 60).name, "Pipe Mk.2", "pipes aren't belts");
-  const r = plan({ targets: [{ item: "ModularFrame", rate: 10 }, { item: "Rotor", rate: 10 }, { item: "IronPlateReinforced", rate: 5 }], recipes: G.defaultRecipes() });
-  for (const b of factoryGraph(r, { perMachine: false }).nodes.filter((n) => n.kind === "bal" && !n.liquid)) {
-    const bp = balancerPlan(b, 270);
-    verifyBalance(bp);
-    const perUnit = b.ins.reduce((t, x) => t + x.rate, 0) / bp.U;
-    assert.ok(Math.max(...bp.edges.map((e) => e.num / e.den)) * perUnit <= 270 + 1e-6, `${b.id}: every belt within Mk.3`);
+  const r = example(), divided = flowOf(r).nets.filter((n) => n.to.length > 1 && !n.liquid);
+  assert.ok(divided.length >= 3);
+  for (const net of divided) {
+    const ins = [{ label: "", rate: net.rate }], outs = net.to.map((t) => ({ label: "", rate: t.rate }));
+    for (const [i, o] of [[ins, outs], perMachine(r, net.item)]) {
+      verifyBalance(balance(i.map((x) => x.rate), o.map((x) => x.rate), { rel: 1e-7, capacity: 270 }));
+      const b = build(i, o, { item: net.item, belt: 2, tol: 1e-7 });
+      assert.equal(b.error, null);
+      assert.ok(b.busiest <= 270 + 1e-6, `${net.item}: every belt within Mk.3`);
+      assert.equal(b.busiest, Math.max(...b.edges.map((e) => e.rate)));
+    }
   }
 });
 
-test("flow layout: columns left to right, no overlapping cards, loops routed underneath", () => {
-  const r = plan({ targets: [{ item: "ModularFrame", rate: 10 }, { item: "Rotor", rate: 10 }], recipes: G.defaultRecipes() });
-  const g = factoryGraph(r);
-  const L = layout(g.nodes.map((n) => ({ ...n, w: 180, h: n.kind === "bal" ? 120 : 60 })), g.edges);
-  for (const e of L.edges) {
-    const a = L.nodes.get(e.from), b = L.nodes.get(e.to);
-    if (e.kind === "fwd") assert.ok(a.x + a.w < b.x, `${e.from} → ${e.to} runs left to right`);
-  }
-  const all = [...L.nodes.values()];
-  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
-    const a = all[i], b = all[j];
-    const overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-    assert.ok(!overlap, `${a.id} overlaps ${b.id}`);
-  }
-  assert.ok(g.nodes.filter((n) => n.last).every((n) => L.nodes.get(n.id).col === L.nCols - 1), "products in the last column");
+test("sheet layout: columns left to right, no overlapping symbols, loops routed underneath", () => {
+  const ports = (x, h) => (n) => Array.from({ length: n }, (_, i) => [x, (h * (i + 1)) / (n + 1)]);
+  const check = (nodes, nets) => {
+    const S = sheetLayout(nodes, nets, { W: 1400, H: 700, width: (t) => t.length * 8 }), all = nodes.map((n) => ({ ...n, ...S.pos.get(n.id) })), at = new Map(all.map((n) => [n.id, n]));
+    const loops = new Set(S.segs.filter((s) => s.loop).map((s) => s.net.id));
+    for (const net of nets) if (!loops.has(net.id)) for (const t of net.to) assert.ok(at.get(net.from).x + at.get(net.from).w < at.get(t.node).x, `${net.from} → ${t.node} runs left to right`);
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+      const a = all[i], b = all[j];
+      const overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+      assert.ok(!overlap, `${a.id} overlaps ${b.id}`);
+    }
+    const right = Math.max(...all.map((n) => n.x));
+    assert.ok(all.filter((n) => n.last).every((n) => n.x === right), "products at the right edge");
+    // Belts only ever run level or upright.
+    for (const s of S.segs) assert.ok(s.x1 === s.x2 || s.y1 === s.y2, "square belts");
+    return { S, all, loops };
+  };
+  const sheet = (r) => { const flow = flowOf(r); return [[...flow.sources.map((s) => ({ id: "src:" + s.item, first: true, w: 0, h: 120, outs: ports(0, 120) })), ...[...flow.lines.keys()].map((id) => ({ id, w: 96, h: 110, ins: ports(0, 60), outs: ports(96, 60) })), ...flow.products.map((p) => ({ id: "out:" + p, last: true, w: 0, h: 76, ins: ports(0, 76) }))], flow.nets]; };
+  check(...sheet(example()));
+  check(...sheet(plan({ targets: [{ item: "ModularFrameHeavy", rate: 5 }, { item: "Computer", rate: 5 }], recipes: G.defaultRecipes() })));
   // A loop (a splitter's loop-back belt) is drawn as a bus below everything else.
-  const w = [1, 1, 1, 1, 1], p = splitPlan(w), net = network(w, p);
-  const SL = layout(net.nodes.map((n) => ({ id: n.id, w: 100, h: 40, last: n.kind === "out" })), net.edges);
-  const back = SL.edges.filter((e) => e.kind === "back");
-  assert.equal(back.length, 1);
-  const lowest = Math.max(...[...SL.nodes.values()].map((n) => n.y + n.h));
-  assert.ok(back[0].d.split(/[ ,LMQC]/).filter(Boolean).map(Number).some((v) => v > lowest), "bus runs under the cards");
+  const b = build([{ label: "", rate: 100 }], Array.from({ length: 5 }, () => ({ label: "", rate: 20 })), { item: "IronIngot", belt: 5 });
+  assert.equal(b.edges.filter((e) => e.loop).length, 1);
+  const nodes = [{ id: "src:0", first: true, w: 0, h: 40, outs: ports(0, 40) }, ...[...b.joints.keys()].map((id) => ({ id, w: 24, h: 24, ins: ports(0, 24), outs: ports(24, 24) })), ...b.outs.map((_, i) => ({ id: "out:" + i, last: true, w: 0, h: 40, ins: ports(0, 40) }))];
+  const { S, all, loops } = check(nodes, b.edges.map((e) => ({ id: e.key, from: e.from, item: "IronIngot", rate: e.rate, spare: 0, to: [{ key: e.key, node: e.to, rate: e.rate }] })));
+  assert.equal(loops.size, 1);
+  const lowest = Math.max(...all.filter((n) => n.w).map((n) => n.y + n.h));
+  assert.ok(S.segs.some((s) => s.loop && s.y1 === s.y2 && s.y1 > lowest), "bus runs under the symbols");
 });
 
 test("logistics: trains and drones", () => {
@@ -446,4 +471,63 @@ test("compare: a raw resource is made by the recipe, not dug up", () => {
     assert.ok(!r.raw.OreIron, `${r.recipe.name} doesn't use the ore it makes`);
   }
   assert.ok(rows.some((r) => r.ok));
+});
+
+test("planner: an alternate that can't run doesn't stop a product another recipe makes", () => {
+  // Distilled Silica needs Dissolved Silica, which only Quartz Purification (off here) makes.
+  // The standard Silica recipe still works, so the plan must too.
+  const base = G.defaultRecipes(), want = [{ item: "Silica", rate: 30 }];
+  const alt = G.recipes.find((r) => r.name === "Distilled Silica").id;
+  const plain = plan({ targets: want, recipes: base });
+  const r = plan({ targets: want, recipes: new Set([...base, alt]) });
+  assert.equal(r.status, "ok", r.message);
+  assert.deepEqual(r.raw.map((x) => x.item), plain.raw.map((x) => x.item));
+  near(r.raw[0].rate, plain.raw[0].rate);
+  // Further down the chain as well, and with every alternate on its own.
+  for (const one of G.recipes.filter((x) => x.alt)) {
+    const [item] = one.out[0];
+    if (plan({ targets: [{ item, rate: 10 }], recipes: base }).status !== "ok") continue;
+    assert.equal(plan({ targets: [{ item, rate: 10 }], recipes: new Set([...base, one.id]) }).status, "ok", one.name);
+  }
+  assert.equal(plan({ targets: [{ item: "Computer", rate: 10 }], recipes: new Set([...base, alt]) }).status, "ok");
+  // A target that really can't be made still says so, and names only what matters.
+  const no = plan({ targets: [{ item: "LiquidTurboFuel", rate: 10 }], recipes: new Set([...base, alt]) });
+  assert.equal(no.status, "missing");
+  assert.ok(!no.message.includes("Dissolved Silica"), no.message);
+});
+
+test("a saved or shared plan of the wrong shape is refused or repaired, never kept as is", () => {
+  const D = { targets: [{ item: "Rotor", rate: 10 }], inputs: [], alts: [], off: [], objective: "resources", maxClock: 1, belt: 5 };
+  for (const bad of [5, "x", null, [], {}, { targets: 5 }, { targets: null }]) assert.equal(readPlan(bad, D), null, JSON.stringify(bad));
+  const ok = (p) => readPlan({ targets: [{ item: "Motor", rate: 5 }], ...p }, D);
+  assert.deepEqual(ok({}).targets, [{ item: "Motor", rate: 5 }]);
+  assert.deepEqual(ok({ inputs: null, alts: null, off: 7 }), ok({}));
+  assert.deepEqual(ok({ targets: [null, { item: "Nope", rate: 1 }, { item: "constructor", rate: 1 }, { item: "Motor", rate: 5 }] }).targets, [{ item: "Motor", rate: 5 }]);
+  for (const c of [0, -1, 1e-7, "2", null, 1e9]) assert.equal(ok({ maxClock: c }).maxClock, 1);
+  for (const b of [-1, 6, 1.5, "3", null]) assert.equal(ok({ belt: b }).belt, 5);
+  assert.equal(ok({ objective: "zzz" }).objective, "resources");
+  assert.deepEqual(ok({ alts: ["Nope", 3, "IronPlate"] }).alts, ["IronPlate"]);
+  // What a real plan can hold comes through untouched: an empty rate, an unfinished row, an empty list.
+  const mine = { targets: [{ item: "Motor", rate: null }, { item: null, rate: 60 }], inputs: [{ item: "IronIngot", rate: null }, { item: "OreIron", rate: 300 }], alts: [], off: ["IronPlate"], objective: "power", maxClock: 2.5, belt: 2, tab: "totals", view: "lines", fresh: true };
+  assert.deepEqual(readPlan(mine, D), mine);
+  assert.deepEqual(readPlan({ targets: [] }, D).targets, []);
+});
+
+test("planner: a limit on an ore is only a limit, not free ore", () => {
+  // With the alternates on, the cheapest Motor uses little iron. Saying "at most 5,000 iron"
+  // leaves room to spare, so the plan must stay the cheapest one.
+  const all = new Set(G.recipes.filter((r) => !G.isConversion(r)).map((r) => r.id));
+  const solids = (r) => r.raw.filter((x) => x.item !== "Water").reduce((t, x) => t + x.rate, 0);
+  for (const item of ["Motor", "ModularFrame"]) {
+    const free = plan({ targets: [{ item, rate: 10 }], recipes: all });
+    for (const ore of ["OreIron", "OreCopper"]) {
+      const capped = plan({ targets: [{ item, rate: 10 }], inputs: [{ item: ore, rate: 5000 }], recipes: all });
+      near(solids(capped), solids(free), 1e-4);
+    }
+  }
+  // A limit that does bind still binds, and something you already have is still used first.
+  const r = plan({ targets: [{ item: "Motor", rate: 10 }], inputs: [{ item: "OreIron", rate: 5 }], recipes: all });
+  assert.ok(r.status === "ok" && r.raw.find((x) => x.item === "OreIron").rate <= 5 + 1e-6);
+  const have = plan({ targets: [{ item: "IronPlate", rate: 20 }], inputs: [{ item: "IronIngot", rate: 12 }], recipes: G.defaultRecipes() });
+  near(have.raw.find((x) => x.item === "IronIngot").rate, 12);
 });

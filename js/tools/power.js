@@ -1,81 +1,61 @@
-// Power plant planner.
-import { h, clear, load, save, num, seg, select, stat, table, card, toolHead, fold, markStale } from "../ui.js";
-import { items, itemName, fmt, pct, mw, unit } from "../lib/game.js";
+// Power plant: what each generator and fuel takes to reach a target, or what a fuel makes.
+import { h, load, save, num, select, toggle, field, table, mwText, power, rate, staleTag, markStale, perMin, sum } from "../ui.js";
+import { items, itemName, fmt, pct } from "../lib/game.js";
 import { GENERATORS, forTarget, fromSupply, geothermal } from "../lib/power.js";
+import { TOOL_DEFAULTS, openPower } from "../open.js";
+import { rail, backs, savePic, layout3 } from "../shape.js";
+import { current } from "../plan.js";
 
 const KEY = "power";
 const short = (name) => name.replace(/-Powered Generator$| Power Plant$/, "");
-const FUELS = Object.entries(GENERATORS).flatMap(([gen, g]) => g.fuel.filter((f) => items[f]?.energy).map((fuel) => ({ value: gen + "|" + fuel, label: `${itemName(fuel)} → ${g.name}` })));
+const FUELS = Object.entries(GENERATORS).flatMap(([gen, g]) => g.fuel.filter((f) => items[f]?.energy).map((fuel) => ({ value: gen + "|" + fuel, label: `${itemName(fuel)}, ${short(g.name)}` })));
+const PUR = [["impure", "Impure geysers"], ["normal", "Normal geysers"], ["pure", "Pure geysers"]];
 
 export default {
-  id: "power",
-  title: "Power plant planner",
-  short: "Power plants",
-  tagline: "generators and fuel",
-  group: "Machines",
-  color: 6,
-  blurb: "How many generators of each kind a target needs, the fuel and water they burn, the Water Extractors to feed them and the nuclear waste they leave; or what a fuel supply will power.",
+  id: "power", tab: "Power", title: "Power plant",
   mount(view) {
-    const st = load(KEY, { mode: "target", target: 1500, clock: 100, use: "GeneratorFuel|LiquidFuel", supply: 120, geo: { impure: 0, normal: 0, pure: 0 } });
-    const persist = () => save(KEY, st);
-    const out = h("div", { class: "stack", "data-results": "" });
-    const inputs = h("div", { class: "stack" });
-    const geoOut = h("div", { "data-results": "" });
-
-    function drawInputs() {
-      clear(inputs);
-      if (st.mode === "target") inputs.append(num("Power needed", st.target, (v) => { st.target = v || 0; run(); }, { unit: "MW" }));
-      else {
-        const [, fuel] = st.use.split("|");
-        inputs.append(select("Fuel and generator", FUELS, st.use, (v) => { st.use = v; drawInputs(); run(); }),
-          num("Fuel supply", st.supply, (v) => { st.supply = v || 0; run(); }, { unit: unit(fuel) }));
-      }
-      inputs.append(num("Generator clock", st.clock, (v) => { st.clock = Math.min(250, Math.max(1, v ?? 100)); run(); }, { unit: "%", min: 1, max: 250, hint: "Generators scale linearly: 250% makes 2.5× the power and burns 2.5× the fuel." }));
-      markStale(); // a wrong field may just have been swapped out
+    const st = load(KEY, TOOL_DEFAULTS[KEY]);
+    if (!FUELS.some((f) => f.value === st.use)) st.use = TOOL_DEFAULTS[KEY].use;
+    const persist = () => save(KEY, st), p = current();
+    const form = h("div", { class: "form" }), out = h("div", { "data-results": "" }), geo = h("p", { class: "read geo", "data-results": "" });
+    const back = backs(KEY, (o) => (o.mode === "target" ? mwText(o.target) : `${fmt(o.supply)} ${perMin(o.use.split("|")[1])} of ${itemName(o.use.split("|")[1])}`), () => (p.res && st.mode === "target" && !p.example && Math.abs(Math.ceil(p.res.power * 10 - 1e-6) / 10 - st.target) > 1e-6 ? { text: `Back to the plan’s ${mwText(p.res.power)}`, run: () => openPower(p.res.power) } : null));
+    const edit = () => { persist(); back.edited(); run(); };
+    function inputs() {
+      const clock = field("Clock, %", num(st.clock, (v) => { st.clock = v; edit(); }, { min: 1, max: 250 }));
+      form.replaceChildren(...(st.mode === "target" ? [field("Target, MW", num(st.target, (v) => { st.target = v; edit(); }))]
+        : [field("Fuel and generator", select(FUELS, st.use, (v) => { st.use = v; persist(); back.edited(); inputs(); run(); })), field(`Fuel, ${perMin(st.use.split("|")[1])}`, num(st.supply, (v) => { st.supply = v; edit(); }))]), clock, back);
+      markStale();
     }
     function run() {
-      persist();
-      clear(out);
       const c = st.clock / 100;
-      if (st.mode === "target") {
-        const rows = forTarget(st.target, c).sort((a, b) => a.n - b.n);
-        out.append(card(`${mw(st.target)} from one kind of generator`, table([
-          { head: "Generator", cell: (o) => short(GENERATORS[o.gen].name) },
-          { head: "Fuel", cell: (o) => itemName(o.fuel) },
-          { head: "Count", n: true, cell: (o) => String(o.n) },
+      let rows;
+      if (st.mode === "target") rows = forTarget(st.target, c);
+      else { const [gen, fuel] = st.use.split("|"), r = fromSupply(gen, fuel, st.supply, c); rows = [{ ...r, gen, fuel, clock: c, fuelRate: st.supply, exactly: r.n }]; }
+      const made = st.mode === "supply" ? rows[0] : null;
+      out.replaceChildren(h("p", { class: "stl" }, staleTag("Last valid answer")),
+        made ? h("p", { class: "read big" }, h("span", { class: "totals" }, h("span", null, h("b", { text: mwText(made.mw).split(" ")[0] }), h("span", { class: "u", text: mwText(made.mw).split(" ")[1] })))) : "",
+        table([
+          { head: "Generator and fuel", cell: (o) => [h("b", { text: short(GENERATORS[o.gen].name) }), h("span", { class: "two-l", text: itemName(o.fuel) })] },
+          { head: "Build", n: true, cell: (o) => h("b", { text: made ? fmt(o.exactly, 2) : fmt(o.n, 0) }) },
           { head: "Clock", n: true, cell: (o) => pct(o.clock, 2) },
-          { head: "Fuel", n: true, cell: (o) => fmt(o.fuelRate, 2) + " " + unit(o.fuel) },
-          { head: "Water", n: true, cell: (o) => (o.water ? fmt(o.water) + " m³/min" : "") },
-          { head: "Extractors", n: true, title: "Water Extractors at 100%", cell: (o) => (o.water ? String(o.extractors) : "") },
-          { head: "Waste", n: true, cell: (o) => (o.waste ? fmt(o.waste.rate, 2) + " " + itemName(o.waste.item) + "/min" : "") },
-        ], rows),
-        h("p", { class: "sd-hint tiny", text: "Counts are rounded up and the load spread evenly, so the clock shown is what each generator runs at to make exactly the target." })));
-      } else {
-        const [gen, fuel] = st.use.split("|");
-        const r = fromSupply(gen, fuel, st.supply, c);
-        out.append(card(`${fmt(st.supply)} ${unit(fuel)} of ${itemName(fuel)}`, h("div", { class: "stats" },
-          stat(mw(r.mw), "power", true),
-          stat(fmt(r.n, 2), `${GENERATORS[gen].name}s at ${pct(c, 0)}`),
-          r.water ? stat(fmt(r.water) + " m³/min", `water (${r.extractors} extractors)`) : null,
-          r.waste ? stat(fmt(r.waste.rate, 2) + "/min", itemName(r.waste.item)) : null)));
-      }
+          { head: "Waste, /min", n: true, cell: (o) => (o.waste ? [h("b", { text: fmt(o.waste.rate) }), h("span", { class: "two-l", text: itemName(o.waste.item) })] : "") },
+          { head: "Fuel", n: true, cell: (o) => rate(o.fuel, o.fuelRate) },
+          { head: ["Water, ", h("span", { class: "u", text: "m³/min" })], n: true, cell: (o) => (o.water ? fmt(o.water) : "") },
+          { head: "Water Extractors", n: true, cell: (o) => (o.water ? String(o.extractors) : "") },
+        ], rows, { rowClass: (o, i) => (i && rows[i - 1].gen !== o.gen ? "newg" : null) }));
+      view.imageInfo = () => ({ title: made ? `${mwText(made.mw)} from ${fmt(st.supply)} ${perMin(made.fuel)} of ${itemName(made.fuel)}` : `${mwText(st.target)} from one kind of generator`, sub: `Clock ${made ? "" : "up to "}${pct(c)}`, tables: [out.querySelector("table")] });
+      back.show();
+      markStale();
     }
     function runGeo() {
-      persist();
       const g = geothermal(st.geo);
-      geoOut.replaceChildren(h("div", { class: "stats" }, stat(mw(g.mw), "average", true), stat(`${mw(g.low)}–${mw(g.high)}`, "swing over each minute")));
+      geo.replaceChildren(staleTag("Last valid answer"), h("span", { class: "totals" }, h("span", null, h("b", { text: fmt(g.mw, 0) }), h("span", { class: "u", text: "MW on average" }))), g.mw ? h("span", null, "Swings from ", power(g.low), " to ", power(g.high)) : "");
     }
-    view.append(toolHead(this), h("div", { class: "tgrid" },
-      h("div", { class: "stack" },
-        card("Plan",
-          seg([{ value: "target", label: "I need power" }, { value: "supply", label: "I have fuel" }], st.mode, (v) => { st.mode = v; drawInputs(); run(); }, { wide: true, label: "Plan from" }),
-          inputs),
-        h("section", { class: "card tune", "data-sum": "" }, fold("Geothermal", st.geo.impure + st.geo.normal + st.geo.pure > 0, "no fuel",
-          h("p", { class: "sd-hint tiny", text: "No fuel: output depends on the geyser (impure 100, normal 200, pure 400 MW on average)." }),
-          h("div", { class: "three" }, ["impure", "normal", "pure"].map((p) => num(p[0].toUpperCase() + p.slice(1), st.geo[p], (v) => { st.geo[p] = Math.max(0, Math.round(v || 0)); runGeo(); }, { min: 0, step: 1 }))),
-          geoOut))),
-      out));
-    drawInputs();
+    const swap = toggle([{ value: "target", label: "From a target" }, { value: "supply", label: "From fuel I have" }], st.mode, (v) => { st.mode = v; persist(); back.edited(); inputs(); run(); }, { label: "Work out" });
+    const geoBox = sum(h("section", { class: "geobox" }, h("h2", { text: "Geothermal" }), h("div", { class: "form" }, PUR.map(([k, n]) => field(n, num(st.geo[k], (v) => { st.geo[k] = v; persist(); runGeo(); markStale(); }, { zero: true, int: true })))), geo));
+    view.append(layout3(rail(p.res?.power > 0 ? [{ key: "plan", name: "Whole plan", sub: power(p.res.power), on: st.mode === "target" && Math.abs(Math.ceil(p.res.power * 10 - 1e-6) / 10 - st.target) < 1e-6, run: () => openPower(p.res.power) }] : [], p),
+      [sum(h("div", null, h("div", { class: "swrow" }, swap, savePic(view)), form, out)), geoBox], null));
+    inputs();
     run();
     runGeo();
   },
