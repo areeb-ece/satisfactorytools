@@ -1,0 +1,47 @@
+/* The design's tokens: an enamelled equipment panel. Sizes are in rem so text zoom works
+   (16px = 1rem). In light, the sheet is the darkest large surface; in dark, the lightest. */
+@font-face {
+  font-family: "Encode Sans";
+  src: url("../assets/fonts/encode-sans-latin-standard-normal.woff2") format("woff2");
+  font-weight: 100 900; font-stretch: 75% 125%; font-style: normal; font-display: swap;
+}
+:root {
+  --font: "Encode Sans", "Segoe UI", system-ui, sans-serif;
+  --t-min: .75rem;      /* 12: footer, field errors. The floor. */
+  --t-small: .8125rem;  /* 13: List, strip, options */
+  --t-body: .875rem;    /* 14: buttons, prose */
+  --t-name: .9375rem;   /* 15: line names, section headings */
+  --t-title: 1.25rem;   /* 20: phone header, "Make", the chosen line */
+  --t-read: 1.5rem;     /* 24: answer row numerals */
+  --t-count: 1.6875rem; /* 27: number inside a symbol */
+  --w-body: 108%; --w-name: 112%; --w-head: 118%; --w-brand: 125%; /* font-stretch */
+  --s1: .25rem; --s2: .5rem; --s3: .75rem; --s4: 1rem; --s5: 1.5rem; --s6: 2rem;
+  --r: 3px;             /* controls only. Panels, tables and the sheet are square */
+  --quick: 120ms; --move: 220ms; --ease: cubic-bezier(.2, 0, .1, 1);
+}
+:root, :root[data-scheme="light"] {
+  color-scheme: light;
+  --housing: #A3B6A7;  /* header */
+  --enamel: #BECDBF;   /* the sheet, the rail */
+  --panel: #EBF0E8;    /* edges, tables, forms */
+  --field: #FBFCFA;    /* inputs, buttons */
+  --plate: #F6F9F3;    /* inside a symbol */
+  --near: #D9E3D7;     /* hover, the chosen row's ground on a phone */
+  --ink: #14211A; --ink-2: #394A40;
+  --rule: #AFBDB1;     /* decoration only: row rules */
+  --edge: #5C7165;     /* control borders, dimmed symbols and belts */
+  --belt: #2C4135;
+  --chosen: #14211A; --on-chosen: #F4F8F1;
+  --bad: #9A1B14; --bad-bg: #F7DDD8;
+  --warn: #654600; --warn-bg: #F2E0A9;
+  --hatch: rgba(20, 33, 26, .1);
+}
+:root[data-scheme="dark"] {
+  color-scheme: dark;
+  --housing: #1F2B25; --enamel: #34453C; --panel: #19231E; --field: #101814;
+  --plate: #1C2822; --near: #2A3931;
+  --ink: #E6EEE2; --ink-2: #B4C3B7; --rule: #3A4A41; --edge: #8CA194; --belt: #B9CBBD;
+  --chosen: #DCE8D8; --on-chosen: #121B16;
+  --bad: #FFA799; --bad-bg: #4C211B; --warn: #F3CF6C; --warn-bg: #413614;
+  --hatch: rgba(230, 238, 226, .07);
+}

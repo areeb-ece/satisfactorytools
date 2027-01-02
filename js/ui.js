@@ -1,8 +1,8 @@
-// Small DOM helpers shared by the tools. The page's security policy forbids style
-// attributes, so nothing here writes one: colours and sizes go through classes or
-// el.style.setProperty (CSSOM), which the policy allows. Controls use the shared
-// components from /design/ui.css (sd-*); the old class names stay on as hooks.
-import { items, recipes, itemName, fmt, unit, recipesMaking } from "./lib/game.js";
+// DOM helpers and the controls every tool shares. The page's security policy forbids style
+// attributes, so nothing here writes one: sizes and places go through classes or
+// el.style.setProperty (CSSOM), which the policy allows.
+import { items, recipes, itemName, fmt, recipesMaking } from "./lib/game.js";
+import { symbolOf, countSize } from "./lib/symbols.js";
 
 const SVGNS = "http://www.w3.org/2000/svg";
 
@@ -13,6 +13,7 @@ function put(el, props) {
     else if (k === "text") el.textContent = v;
     else if (k === "on") for (const [ev, fn] of Object.entries(v)) el.addEventListener(ev, fn);
     else if (k === "vars") for (const [p, val] of Object.entries(v)) el.style.setProperty(p, val);
+    else if (k === "data") Object.assign(el.dataset, v);
     else if (k in el && !k.includes("-") && typeof v !== "string") el[k] = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
@@ -36,60 +37,104 @@ export function s(tag, props, ...children) {
   return kids(el, children);
 }
 export const clear = (el) => { el.replaceChildren(); return el; };
+let uid = 0;
+export const nextId = (p) => p + "-" + ++uid;
 
-// ── icons: one stroked set, drawn here rather than borrowed from text glyphs ──
+// ── marks ────────────────────────────────────────────────────────────────────
 const ICONS = {
-  x: "M6 6l12 12M18 6 6 18",
-  menu: "M4 7h16M4 12h16M4 17h16",
-  plus: "M12 5v14M5 12h14",
-  minus: "M5 12h14",
-  chevron: "m9 6 6 6-6 6",
-  fit: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
-  link: "M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1",
-  reset: "M4 5v5h5M4.6 15a8 8 0 1 0 1.8-8.2L4 10",
-  locate: "M12 3v3M12 18v3M3 12h3M18 12h3M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
-  image: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5h.01",
-  download: "M12 4v11M7 10l5 5 5-5M5 20h14",
+  x: [14, "M2 2l10 10M12 2 2 12", 2.2], plus: [12, "M6 1v10M1 6h10", 2], chevron: [12, "M1 3.5l5 5 5-5", 2],
+  cross: [20, "M3 3l14 14M17 3 3 17", 3.5], tick: [12, "M1.5 6.5l3 3 6-7", 2.4],
+  clock: [16, "M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M8 4.5V8l2.5 1.8", 1.8],
+  sun: [16, "M8 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6M8 .8v1.6M8 13.6v1.6M.8 8h1.6M13.6 8h1.6M2.9 2.9l1.2 1.2M11.9 11.9l1.2 1.2M13.1 2.9l-1.2 1.2M4.1 11.9l-1.2 1.2", 1.5],
+  moon: [16, "M13.5 10A6 6 0 0 1 6 2.5a6 6 0 1 0 7.5 7.5Z", 1.5],
 };
-export const icon = (name) => s("svg", { class: "ico", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false" }, s("path", { d: ICONS[name] }));
-
-/** A button from the shared set: kind is "", "primary", "ghost" or "danger"; small for dense rows. */
-export function btn(text, onClick, { kind = "", small = false, ico, cls = "", title, label, after } = {}) {
-  const c = ["sd-btn", kind && "sd-" + kind, small && "sd-small", !text && "sd-icon", cls].filter(Boolean).join(" ");
-  return h("button", { class: c, type: "button", title, "aria-label": label, on: { click: onClick } }, ico && !after ? icon(ico) : null, text || null, ico && after ? icon(ico) : null);
+export function icon(name) {
+  const [size, d, w] = ICONS[name];
+  return s("svg", { class: "ico", width: size, height: size, viewBox: `0 0 ${size} ${size}`, fill: name === "moon" ? "currentColor" : "none", stroke: "currentColor", "stroke-width": w, "aria-hidden": "true", focusable: "false" }, s("path", { d }));
 }
-/** The × that removes a row or closes a panel. */
-export const closeBtn = (label, onClick, { small = false } = {}) => btn("", onClick, { kind: "ghost", small, ico: "x", label, title: label, cls: "xbtn" });
+/** A piece of equipment with a count inside. `small` leaves out detail that wouldn't read. */
+export function symbol(key, count = "", { small = false } = {}) {
+  const S = symbolOf(key), t = typeof count === "number" ? fmt(count, 0) : count;
+  return s("svg", { class: "sym", viewBox: "0 0 96 60", "aria-hidden": "true", focusable: "false" },
+    s("path", { d: S.d }), S.inner && !small ? s("path", { class: "in2", d: S.inner }) : null,
+    s("text", { x: S.cx, y: S.cy, "dominant-baseline": "central", class: "c" + countSize(t) }, t));
+}
+
+// ── words and numbers ────────────────────────────────────────────────────────
+export const u = (text) => h("span", { class: "u", text });
+/** A number and its unit, which never break apart: val(412.5, "/min"). */
+export const val = (n, unit, dp = 2) => {
+  const t = typeof n === "number" ? fmt(n, dp) : n;
+  return h("span", { class: "n", title: typeof n === "number" && Math.abs(n - Number(t.replace(/,/g, ""))) > 1e-9 ? fmt(n, 6) : null }, h("b", { text: t }), " ", u(unit));
+};
+export const perMin = (id) => (items[id]?.liquid ? "m³/min" : "/min");
+export const rate = (id, n, dp = 2) => val(n, perMin(id), dp);
+/** Power as [number, unit]: one decimal in MW, and GW from 10,000 MW. */
+export const mwParts = (n) => (Math.abs(n) >= 10000 ? [fmt(n / 1000, 2), "GW"] : [fmt(n, 1), "MW"]);
+export const power = (n) => val(...mwParts(n));
+export const mwText = (n) => mwParts(n).join(" ");
+export const itemLink = (id) => h("a", { href: "#/items/" + id, text: itemName(id) });
+/** A list in words: a, b and c. */
+export const listed = (l, join = " and ") => l.flatMap((x, i) => (i ? [i === l.length - 1 ? join : ", ", x] : [x]));
 
 // ── saved state (per tool, in this browser only) ─────────────────────────────
 const PREFIX = "satisfactorytools.";
 export function load(key, defaults) {
   try {
     const v = JSON.parse(localStorage.getItem(PREFIX + key));
-    if (v && typeof v === "object") return { ...defaults, ...v };
+    if (v && typeof v === "object") return { ...structuredClone(defaults), ...v };
   } catch (e) { /* storage blocked or corrupt: start fresh */ }
   return structuredClone(defaults);
 }
 export function save(key, value) {
   try { localStorage.setItem(PREFIX + key, JSON.stringify(value)); } catch (e) { /* this visit only */ }
 }
-
 export function drop(key) {
   try { localStorage.removeItem(PREFIX + key); } catch (e) { /* storage blocked */ }
 }
 
-// ── fields ───────────────────────────────────────────────────────────────────
-let uid = 0;
-const nextId = (p) => p + "-" + ++uid;
+// ── layout ───────────────────────────────────────────────────────────────────
+// Page widths in rem, so 200% text zoom gives the layout of half the width (css matches).
+export const WIDE = matchMedia("(min-width: 77.5rem)"), MID = matchMedia("(min-width: 43.75rem)");
+export const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+// ── buttons ──────────────────────────────────────────────────────────────────
+/** kind: "" a button, "main" the one that leads its group, "text" an underlined word, "add" a plus and words. */
+export function btn(text, onClick, { kind = "", ico, cls = "", title, label, pressed, data } = {}) {
+  const c = [kind === "text" ? "text" : kind === "add" ? "add" : "btn", kind === "main" && "main", cls].filter(Boolean).join(" ");
+  return h("button", { class: c, type: "button", title, "aria-label": label, "aria-pressed": pressed == null ? null : String(pressed), data, on: { click: onClick } }, ico || kind === "add" ? icon(ico ?? "plus") : null, text || null);
+}
+export const closeBtn = (label, onClick, cls = "") => h("button", { class: "x " + cls, type: "button", "aria-label": label, title: label, on: { click: onClick } }, icon("x"));
+/** Joined buttons, one pressed: Sheet and List. */
+export function toggle(options, value, onChange, { label, cls = "" } = {}) {
+  const box = h("div", { class: "lvl " + cls, role: "group", "aria-label": label });
+  box.set = (v) => { for (const b of box.children) b.setAttribute("aria-pressed", String(b.dataset.v === String(v))); };
+  for (const o of options) box.append(h("button", { type: "button", "data-v": o.value, text: o.label, on: { click: () => { box.set(o.value); onChange(o.value); } } }));
+  box.set(value);
+  return box;
+}
+/** A word and a chevron that open a panel of actions: [[label, run], …]. */
+export function menu(word, list) {
+  const d = h("details", { class: "menu" }, h("summary", null, word, icon("chevron")));
+  const panel = h("div", null);
+  d.append(panel);
+  d.set = (l) => panel.replaceChildren(...l.map(([t, run]) => h("button", { type: "button", text: t, on: { click: () => { d.open = false; run(); } } })));
+  d.set(list);
+  d.addEventListener("keydown", (e) => { if (e.key === "Escape" && d.open) { e.stopPropagation(); d.open = false; d.querySelector("summary").focus(); } });
+  const out = (e) => { if (!d.isConnected) return document.removeEventListener("pointerdown", out); if (d.open && !d.contains(e.target)) d.open = false; };
+  document.addEventListener("pointerdown", out);
+  d.addEventListener("focusout", (e) => { if (e.relatedTarget && !d.contains(e.relatedTarget)) d.open = false; });
+  return d;
+}
+
+// ── fields ───────────────────────────────────────────────────────────────────
 /** Mark a control as wrong, with a sentence under it saying why (or clear it with null). */
 export function flag(input, msg) {
-  const box = input.closest(".unit") ?? input;
-  let err = box.nextElementSibling?.classList.contains("sd-error") ? box.nextElementSibling : null;
-  input.classList.toggle("bad", !!msg);
+  const box = input.closest(".errbox") ?? input.parentElement;
+  let err = box.querySelector(":scope > .err");
   if (msg) {
-    if (!err) { err = h("p", { class: "sd-error", id: nextId("err"), role: "alert" }); box.after(err); }
-    err.textContent = msg;
+    if (!err) { err = h("p", { class: "err", id: nextId("err"), role: "alert" }); box.append(err); }
+    if (err.textContent !== msg) err.textContent = msg;
     input.setAttribute("aria-invalid", "true");
     input.setAttribute("aria-describedby", err.id);
   } else {
@@ -97,176 +142,257 @@ export function flag(input, msg) {
     input.removeAttribute("aria-invalid");
     input.removeAttribute("aria-describedby");
   }
-  markStale();
+  markStale(input);
 }
-/** While any field is wrong, the results still show the last valid input: dim them so they don't read as current.
- *  A tool marks what its fields feed with data-results; where one page holds several sums, data-sum
- *  around a field and its results keeps them apart. */
+/** While a field is wrong, the results it feeds still show the last valid input: they're
+ *  hatched and say so. A tool marks results with data-results; where one page holds several
+ *  sums, data-sum around a field and its results keeps them apart. */
 export function markStale() {
   const view = document.getElementById("view");
   if (!view) return;
-  const sum = (el) => el.closest("[data-sum]");
-  const wrong = new Set([...view.querySelectorAll('[aria-invalid="true"]')].map(sum));
-  view.classList.toggle("is-stale", wrong.size > 0);
-  for (const el of view.querySelectorAll("[data-results]")) el.toggleAttribute("data-stale", wrong.has(sum(el)));
+  const scope = (el) => el.closest("[data-sum]");
+  const wrong = new Set([...view.querySelectorAll('[aria-invalid="true"]')].map(scope));
+  for (const el of view.querySelectorAll("[data-results]")) el.toggleAttribute("data-stale", wrong.has(scope(el)));
 }
 /** Marks a part of the page as one sum with its own fields and results (see markStale). */
 export const sum = (el) => { el.dataset.sum = ""; return el; };
+/** Shown only while the results around it are stale. */
+export const staleTag = (text) => h("span", { class: "state old" }, icon("clock"), " " + text);
 
-/** A label above its control, with an optional hint under it. */
-export function field(label, control, hint) {
-  const target = control.matches?.("input, select, textarea") ? control : control.querySelector?.("input, select, textarea");
+/** A label over its control. */
+export function field(label, control, { cls = "" } = {}) {
+  const target = control.matches?.("input, select") ? control : control.querySelector?.("input, select");
   if (target && !target.id) target.id = nextId("f");
   target?.removeAttribute("aria-label"); // the visible label names it
-  return h("div", { class: "sd-field fl" },
-    h("label", { class: "sd-label", for: target?.id, text: label }),
-    control,
-    hint && h("p", { class: "sd-hint hint", text: hint }));
+  return h("div", { class: "fl errbox " + cls }, h("label", { for: target?.id, text: label }), control);
 }
 
-const range = (min, max) => (max != null ? `Enter a number from ${min} to ${max}.` : min > 0 ? `Enter a number of at least ${min}.` : "Enter a number of 0 or more.") + " The results show the last valid value until then.";
+/** What was typed: a number, null for nothing, NaN for anything else. */
+export const parse = (t) => { const x = String(t).trim().replace(/,(?=\d{3})/g, ""); return x === "" ? null : /^-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(x) ? Number(x) : NaN; };
+const plain = (v) => (v == null ? "" : String(Math.round(v * 1e6) / 1e6));
 
-/** A labelled number box. `get`/`set` read and write the value; empty → null. */
-export function num(label, value, onChange, { min = 0, max, step = "any", unit: u, hint, placeholder, aria } = {}) {
-  const input = h("input", { class: "sd-input sd-mono" + (label == null ? " sd-small ctl" : ""), type: "number", inputmode: "decimal", min, max, step, placeholder, value: value ?? "", "aria-label": label == null ? aria : null });
-  input.addEventListener("input", () => {
-    const v = input.value === "" ? null : Number(input.value);
-    const bad = v != null && (!isFinite(v) || v < min || (max != null && v > max));
-    flag(input, bad ? range(min, max) : null);
-    if (!bad) onChange(v);
-  });
-  if (u) input.style.setProperty("--ulen", String(u.length));
-  const box = u ? h("span", { class: "unit" }, input, h("i", { text: u, "aria-hidden": "true" })) : input;
-  return label == null ? box : field(label, box, hint);
-}
-
-export function select(label, options, value, onChange, { small = label == null } = {}) {
-  const sel = h("select", { class: label == null ? "ctl" : null, on: { change: () => onChange(sel.value) } },
-    options.map((o) => (o.group ? h("optgroup", { label: o.group }, o.options.map(opt)) : opt(o))));
-  sel.value = value;
-  function opt(o) { return h("option", { value: o.value, text: o.label }); }
-  const box = h("span", { class: "sd-select" + (small ? " sd-small" : "") }, sel);
-  return label == null ? box : field(label, box);
-}
-
-/** A segmented control (radio group), from the shared set. */
-export function seg(options, value, onChange, { wide = false, label } = {}) {
-  const box = h("div", { class: "sd-seg seg" + (wide ? " wide" : ""), role: "radiogroup", "aria-label": label });
-  // One tab stop for the group; the arrow keys move the choice, as radio buttons do.
-  const set = (v) => box.querySelectorAll("button").forEach((b) => { const on = b.dataset.v === String(v); b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; });
-  for (const o of options) {
-    box.append(h("button", { type: "button", role: "radio", "data-v": o.value, text: o.label, title: o.title, on: { click: () => { set(o.value); onChange(o.value); } } }));
-  }
-  box.addEventListener("keydown", (e) => {
-    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-    if (!step) return;
+/** A number box. Nothing typed is an error unless `optional`. Up and Down change it by 1,
+ *  with Shift by 10. `onChange` hears only numbers that are right; `onBad` the rest. */
+export function num(value, onChange, { min = 0, max, above = min === 0 ? 0 : null, zero = false, int = false, optional = false, placeholder, label, cls = "", onBad, id } = {}) {
+  const input = h("input", { type: "text", inputmode: "decimal", autocomplete: "off", spellcheck: "false", class: "num " + cls, placeholder, value: plain(value), "aria-label": label, id });
+  const says = max != null ? `Type a number from ${fmt(min)} to ${fmt(max)}.` : zero ? "Type 0 or more." : above === 0 && !int ? "Type a number above 0." : `Type ${int ? "a whole number, " : ""}${fmt(min)} or more.`;
+  const wrong = (v) => (v == null ? !optional : !isFinite(v) || v < min || (max != null && v > max) || (above === 0 && !zero && v === 0) || (int && !Number.isInteger(v)));
+  const read = () => { const v = parse(input.value), bad = wrong(v); flag(input, bad ? says : null); if (bad) onBad?.(); else onChange(v); };
+  input.addEventListener("input", read);
+  input.addEventListener("keydown", (e) => {
+    const step = { ArrowUp: 1, ArrowDown: -1 }[e.key];
+    if (!step || e.altKey || e.ctrlKey || e.metaKey) return;
     e.preventDefault();
-    const bs = [...box.querySelectorAll("button")];
-    const next = bs[(bs.indexOf(document.activeElement) + step + bs.length) % bs.length];
-    next.focus();
-    next.click();
+    const v = parse(input.value);
+    let next = (isFinite(v) && v != null ? v : 0) + step * (e.shiftKey ? 10 : 1);
+    next = Math.max(min, max != null ? Math.min(max, next) : next);
+    if (above === 0 && !zero && next <= 0) return;
+    input.value = plain(next);
+    read();
   });
-  set(value);
-  return box;
-}
-/** A segmented control under its own label. */
-export function segField(label, options, value, onChange, opts = {}) {
-  return h("div", { class: "sd-field fl" }, h("span", { class: "sd-label", text: label }), seg(options, value, onChange, { label, ...opts }));
-}
-
-// Item search: a text box with the game's item names as suggestions.
-const lists = new Map();
-function datalist(kind) {
-  if (lists.has(kind)) return lists.get(kind);
-  const made = new Set(recipes.flatMap((r) => r.out.map(([o]) => o)));
-  const ids = Object.keys(items).filter((id) => kind === "all" || (kind === "made" ? made.has(id) : kind === "sink" ? items[id].sink && !items[id].liquid : kind === "fuel" ? items[id].energy : true));
-  const id = "items-" + kind;
-  const dl = h("datalist", { id }, ids.map((i) => itemName(i)).sort().map((n) => h("option", { value: n })));
-  document.body.append(dl);
-  lists.set(kind, id);
-  return id;
-}
-const byName = new Map(Object.entries(items).map(([id, it]) => [it.name.toLowerCase(), id]));
-export const findItem = (name) => byName.get(String(name).trim().toLowerCase()) ?? null;
-
-export function itemPicker(value, onChange, { kind = "made", placeholder = "Search items…", label, small = false } = {}) {
-  const input = h("input", { class: "sd-input ctl" + (small ? " sd-small" : ""), type: "text", list: datalist(kind), placeholder, autocomplete: "off", spellcheck: "false", value: value ? itemName(value) : "", "aria-label": label || "Item", title: value ? itemName(value) : null });
-  const commit = () => {
-    const id = findItem(input.value);
-    input.title = id ? itemName(id) : "";
-    const typed = input.value.trim();
-    flag(input, typed && !id ? `No item is called “${typed}”. Pick one from the list.` : null);
-    if (id || !typed) onChange(id);
-  };
-  input.addEventListener("change", commit);
-  input.addEventListener("input", () => { if (findItem(input.value)) commit(); });
+  /** Show a value set elsewhere, without saying it changed. */
+  input.show = (v) => { const t = plain(v); if (parse(input.value) !== v || input.getAttribute("aria-invalid")) { input.value = t; flag(input, null); } };
+  input.check = () => { const bad = wrong(parse(input.value)); flag(input, bad ? says : null); return !bad; };
   return input;
 }
 
-/** Recipe choice for an item (standard first, then alternates). */
-export function recipePicker(item, value, onChange) {
-  const rs = item ? recipesMaking(item).sort((a, b) => a.alt - b.alt || a.name.localeCompare(b.name)) : [];
-  if (!rs.length) return h("span", { class: "sd-select" }, h("select", { class: "ctl", disabled: true }, h("option", { text: "Pick an item first" })));
-  const v = rs.some((r) => r.id === value) ? value : rs[0].id;
-  if (v !== value) queueMicrotask(() => onChange(v));
-  return select(null, rs.map((r) => ({ value: r.id, label: r.name + (r.alt ? " (alternate)" : "") })), v, onChange, { small: false });
+export function select(options, value, onChange, { label, cls } = {}) {
+  const opt = (o) => h("option", { value: o.value, text: o.label });
+  const sel = h("select", { class: cls, "aria-label": label, on: { change: () => onChange(sel.value) } },
+    options.map((o) => (o.group ? h("optgroup", { label: o.group }, o.options.map(opt)) : opt(o))));
+  sel.value = value;
+  return sel;
 }
 
-// ── output bits ──────────────────────────────────────────────────────────────
-export const itemLink = (id) => h("a", { href: "#/items/" + id, text: itemName(id) });
-export const rate = (id, n, dp = 2) => fmt(n, dp) + " " + unit(id);
-export function stat(value, label, hi) { return h("div", { class: "stat" + (hi ? " hi" : "") }, h("b", { text: value }), h("span", { text: label })); }
+// ── finding an item ──────────────────────────────────────────────────────────
+const made = new Set(recipes.flatMap((r) => r.out.map(([o]) => o)));
+const KINDS = {
+  all: () => true, made: (id) => made.has(id), machine: (id) => recipesMaking(id).length > 0,
+  sink: (id) => items[id].sink && !items[id].liquid,
+};
+const sorted = Object.keys(items).sort((a, b) => itemName(a).localeCompare(itemName(b)));
+/** Items whose name holds the words typed, those starting with them first. */
+export function search(text, kind = "all") {
+  const t = text.trim().toLowerCase();
+  const hit = sorted.filter((id) => KINDS[kind](id) && itemName(id).toLowerCase().includes(t));
+  return t ? hit.sort((a, b) => itemName(b).toLowerCase().startsWith(t) - itemName(a).toLowerCase().startsWith(t)) : hit;
+}
+export const byName = (name) => { const t = name.trim().toLowerCase(); return sorted.find((id) => itemName(id).toLowerCase() === t) ?? null; };
 
-/** A table from column specs: { head, cell(row) → node|string, n (numeric) }. */
-export function table(cols, rows, { rowClass } = {}) {
-  return h("div", { class: "tw" }, h("table", { class: "sd-table t" },
-    h("thead", null, h("tr", null, cols.map((c) => h("th", { class: c.n ? "sd-num n" : null, text: c.head, title: c.title, scope: "col" })))),
-    h("tbody", null, rows.map((r, i) => h("tr", { class: rowClass?.(r, i) }, cols.map((c) => h("td", { class: c.n ? "sd-num n" : c.cls, "data-h": c.head || null }, c.cell(r, i))))))));
-}
-
-export function card(title, ...children) {
-  return h("section", { class: "card" }, title && h("h2", null, title), children);
-}
-/** A section that folds away: open when it holds something other than its defaults. */
-export function fold(title, open, summary, ...children) {
-  const d = h("details", { class: "fold", open },
-    h("summary", null, h("span", { class: "fold-t", text: title }), summary ? h("span", { class: "fold-s", text: summary }) : null, icon("chevron")),
-    h("div", { class: "fold-b" }, children));
-  return d;
-}
-export function toolHead(t) {
-  return h("header", { class: "thead" }, h("h1", { text: t.title, tabindex: "-1" }), h("p", { text: t.blurb }));
-}
-
-let toastTimer, toastEl;
-/** A short message; with an action ({ label, run }) it stays longer and carries a button. */
-export function toast(msg, action) {
-  toastEl?.remove();
-  const close = () => { t.removeAttribute("data-open"); setTimeout(() => t.remove(), 300); };
-  const t = (toastEl = h("div", { class: "sd-toast toast", role: "status" }, msg,
-    action ? h("button", { type: "button", class: "toast-act", text: action.label, on: { click: () => { close(); action.run(); } } }) : null));
-  document.body.append(t);
-  requestAnimationFrame(() => requestAnimationFrame(() => t.setAttribute("data-open", "")));
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(close, action ? 10000 : 2600);
-}
-
-/** A list of { item, rate } rows that can be added to and removed from. */
-export function itemRows(list, onChange, { kind = "made", rateLabel = "Rate", placeholder, allowEmptyRate = false, emptyText, noun = "Item" } = {}) {
-  const box = h("div", { class: "rows" });
-  function draw() {
-    clear(box);
-    if (!list.length && emptyText) box.append(h("p", { class: "empty-note sd-hint", text: emptyText }));
-    list.forEach((row, i) => {
-      const name = row.item ? itemName(row.item) : "row " + (i + 1);
-      box.append(h("div", { class: "irow" },
-        h("div", { class: "cell" }, itemPicker(row.item, (id) => { row.item = id; onChange(); }, { kind, small: true, label: `${noun} ${i + 1}` })),
-        h("div", { class: "cell" }, num(null, row.rate, (v) => { row.rate = v; onChange(); }, { unit: row.item && items[row.item]?.liquid ? "m³/min" : "/min", placeholder: allowEmptyRate ? "any" : "0", aria: rateLabel + " for " + name })),
-        closeBtn("Remove " + (row.item ? itemName(row.item) : "row"), () => { list.splice(i, 1); draw(); markStale(); onChange(); })));
-    });
-    box.append(h("div", { class: "row" }, btn(placeholder || "Add", () => { list.push({ item: null, rate: allowEmptyRate ? null : 60 }); draw(); [...box.querySelectorAll(".irow")].at(-1)?.querySelector("input")?.focus(); }, { small: true, ico: "plus", cls: "add" })));
-  }
-  draw();
-  box.redraw = draw;
+/** A search box with its matches listed under it: arrows move, Enter picks, Escape closes.
+ *  @param {(text) => {group?: string, id: string, label: string}[]} find */
+export function searchBox(find, onPick, { value = "", placeholder, label, open = false, none = (t) => `Nothing is called “${t}”.`, cls = "" } = {}) {
+  const id = nextId("list");
+  const input = h("input", { type: "text", role: "combobox", autocomplete: "off", spellcheck: "false", placeholder, "aria-label": label, "aria-expanded": "false", "aria-controls": id, "aria-autocomplete": "list", value, class: cls });
+  const list = h("div", { class: "opts-list", role: "listbox", id, "aria-label": label || "Matches", hidden: !open });
+  const count = h("span", { class: "vh", role: "status" });
+  const box = h("div", { class: "combo" + (open ? " open" : "") }, input, list, count);
+  let rows = [], at = -1;
+  const mark = (i) => {
+    at = i;
+    rows.forEach((r, k) => r.el.setAttribute("aria-selected", String(k === i)));
+    if (rows[i]) { input.setAttribute("aria-activedescendant", rows[i].el.id); rows[i].el.scrollIntoView({ block: "nearest" }); } else input.removeAttribute("aria-activedescendant");
+  };
+  const show = (on) => { list.hidden = !open && !on; input.setAttribute("aria-expanded", String(!list.hidden)); };
+  const draw = (text) => {
+    clear(list);
+    rows = [];
+    let group = null;
+    for (const r of find(text)) {
+      if (r.group && r.group !== group) list.append(h("h3", { text: (group = r.group), role: "presentation" }));
+      const el = h("div", { role: "option", id: nextId("o"), "aria-selected": "false", class: r.cls, text: r.label });
+      el.addEventListener("pointerdown", (e) => e.preventDefault());
+      el.addEventListener("click", () => pick(r));
+      list.append(el);
+      rows.push({ ...r, el });
+    }
+    if (!rows.length) list.append(h("p", { class: "none", text: none(text.trim()) }));
+    count.textContent = rows.length ? `${rows.length} match${rows.length === 1 ? "" : "es"}` : "";
+    mark(text.trim() && rows.length ? 0 : -1);
+  };
+  const pick = (r) => { show(false); onPick(r.id, r, box); };
+  input.addEventListener("input", () => { draw(input.value); show(true); });
+  input.addEventListener("focus", () => { input.select(); });
+  input.addEventListener("click", () => { if (list.hidden) { draw(""); show(true); const i = rows.findIndex((r) => r.label === input.value); if (i >= 0) mark(i); } });
+  input.addEventListener("keydown", (e) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (step) {
+      e.preventDefault();
+      if (list.hidden) { draw(""); show(true); mark(Math.max(0, rows.findIndex((r) => r.label === input.value))); } else if (rows.length) mark((at + step + rows.length) % rows.length);
+    } else if (e.key === "Enter" && !list.hidden && rows.length) { e.preventDefault(); pick(rows[Math.max(0, at)]); }
+    else if (e.key === "Escape" && !list.hidden && !open) { e.preventDefault(); e.stopPropagation(); show(false); }
+  });
+  box.input = input;
+  box.close = () => show(false);
+  box.redraw = () => draw(input.value);
+  draw(open ? value : "");
+  if (!open) show(false);
   return box;
+}
+/** One item, chosen by name. `lead` are ids listed first, under `leadName`. */
+export function itemBox(value, onChange, { kind = "made", lead = () => [], leadName = "In your plan", label, placeholder = "Search items" } = {}) {
+  let now = value;
+  const find = (t) => {
+    const hit = search(t, kind), first = lead().filter((id) => hit.includes(id));
+    return [...first.map((id) => ({ id, label: itemName(id), group: leadName })), ...hit.filter((id) => !first.includes(id)).map((id) => ({ id, label: itemName(id), group: first.length ? "Other items" : null }))];
+  };
+  const box = searchBox(find, (id) => { now = id; box.input.value = itemName(id); flag(box.input, null); onChange(id); }, { value: value ? itemName(value) : "", label, placeholder });
+  box.classList.add("errbox");
+  box.input.addEventListener("change", commit);
+  function commit() {
+    const t = box.input.value, id = byName(t);
+    if (id && id !== now) { now = id; flag(box.input, null); onChange(id); } else if (id) flag(box.input, null);
+    else flag(box.input, t.trim() ? `Nothing is called “${t.trim()}”.` : "Pick an item.");
+  }
+  box.input.addEventListener("blur", () => { box.close(); });
+  box.show = (id) => { now = id; box.input.value = id ? itemName(id) : ""; flag(box.input, null); };
+  return box;
+}
+export const recipesFor = (item) => (item ? recipesMaking(item).sort((a, b) => a.alt - b.alt || a.name.localeCompare(b.name)) : []);
+
+// ── panels over the page ─────────────────────────────────────────────────────
+/** A dialog: Escape and a press outside close it, and focus goes back where it was. */
+export function dialog(name, children, { cls = "", heading = true } = {}) {
+  const id = nextId("dlg"), back = document.activeElement;
+  const dlg = h("dialog", { class: cls, "aria-label": heading ? null : name, "aria-labelledby": heading ? id : null },
+    heading ? h("div", { class: "dlg-h" }, h("h2", { id, text: name }), closeBtn("Close", () => dlg.close())) : null, children);
+  dlg.addEventListener("pointerdown", (e) => { if (e.target === dlg) { const r = dlg.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dlg.close(); } });
+  dlg.addEventListener("close", () => { dlg.remove(); if (back?.isConnected && !document.activeElement?.matches("input, select, [data-line]")) back.focus({ preventScroll: true }); });
+  document.body.append(dlg);
+  dlg.showModal();
+  return dlg;
+}
+/** The item search as a panel, for adding or changing one. */
+export function pickItem(name, onPick, { kind = "made", lead, leadName } = {}) {
+  const box = searchBox((t) => { const hit = search(t, kind), first = (lead ?? []).filter((id) => hit.includes(id)); return [...first.map((id) => ({ id, label: itemName(id), group: leadName })), ...hit.filter((id) => !first.includes(id)).map((id) => ({ id, label: itemName(id), group: first.length ? "Other items" : null }))]; },
+    (id) => { dlg.close(); onPick(id); }, { open: true, placeholder: "Search items", label: "Search items" });
+  const dlg = dialog(name, box, { cls: "pick" });
+  box.input.focus();
+  return dlg;
+}
+
+let msgTimer;
+/** A message along the bottom; with an action ({ label, run }) it stays 10 seconds. */
+export function say(text, action) {
+  const bar = document.getElementById("message");
+  clearTimeout(msgTimer);
+  const close = () => bar.replaceChildren();
+  bar.replaceChildren(h("div", { class: "msg" }, h("span", { text }), action ? h("button", { type: "button", text: action.label, on: { click: () => { close(); action.run(); } } }) : null));
+  msgTimer = setTimeout(close, action ? 10000 : 4000);
+}
+
+// ── tables ───────────────────────────────────────────────────────────────────
+/** A table from column specs: { head, cell(row) → node|string, n (numeric), wrap, name }. The
+ *  first is the row's name. On a narrow screen the columns that don't fit go into the row:
+ *  a line above says how many, and a chevron opens them. */
+export function table(cols, rows, { rowClass, onRow, pressed, caption, cls = "", fold = true } = {}) {
+  const th = (c) => h("th", { class: [c.n && "r", c.cls].filter(Boolean).join(" ") || null, title: c.title, scope: "col" }, c.head ?? "");
+  const body = h("tbody", null, rows.map((r, i) => {
+    const cells = cols.map((c, k) => {
+      const inner = c.cell(r, i);
+      const el = h(k ? "td" : "th", { scope: k ? null : "row", class: [c.n && "r", c.wrap && "w", c.cls].filter(Boolean).join(" ") || null }, inner === "" || inner == null ? h("span", { class: "vh", text: "none" }) : inner);
+      return el;
+    });
+    const tr = h("tr", { class: rowClass?.(r, i) }, cells);
+    if (onRow) { tr.classList.add("go"); tr.addEventListener("click", (e) => { if (!e.target.closest("a, button, input, select, .more-c")) onRow(r, i); }); }
+    if (pressed) tr.dataset.on = String(!!pressed(r, i));
+    return tr;
+  }));
+  const el = h("table", { class: "tbl " + cls }, caption ? h("caption", { class: "vh", text: caption }) : null, h("thead", null, h("tr", null, cols.map(th))), body);
+  const note = h("p", { class: "more-n", hidden: true });
+  const box = h("div", { class: "tw" }, note, el);
+  if (fold) foldColumns(box, el, note, cols);
+  return box;
+}
+function foldColumns(box, el, note, cols) {
+  let last = -1, hidden = 0;
+  const trs = [...el.querySelectorAll("thead tr, tbody tr")];
+  const cellsOf = (tr) => [...tr.children].filter((c) => !c.matches(".more-c"));
+  const fit = () => {
+    const W = box.clientWidth;
+    if (!W || W === last) return;
+    last = W;
+    el.querySelectorAll(".more-r").forEach((x) => x.remove());
+    el.querySelectorAll(".more-c").forEach((x) => x.remove());
+    trs.forEach((tr) => cellsOf(tr).forEach((c) => (c.hidden = false)));
+    hidden = 0;
+    if (el.scrollWidth <= W + 1) { note.hidden = true; return; }
+    trs.forEach((tr) => tr.append(tr.closest("thead") ? h("td", { class: "more-c" }) : h("td", { class: "more-c" }, h("button", { type: "button", class: "x", "aria-expanded": "false", "aria-label": "More about " + (tr.querySelector("th")?.textContent ?? "this row"), on: { click: (e) => openRow(tr, e.currentTarget) } }, icon("chevron")))));
+    for (let k = cols.length - 1; k > 0 && el.scrollWidth > W + 1; k--) { trs.forEach((tr) => (cellsOf(tr)[k].hidden = true)); hidden++; }
+    note.hidden = false;
+    note.textContent = `${hidden} more column${hidden === 1 ? "" : "s"} in each row`;
+  };
+  const openRow = (tr, b) => {
+    const on = b.getAttribute("aria-expanded") === "true";
+    b.setAttribute("aria-expanded", String(!on));
+    if (on) return tr.nextElementSibling.remove();
+    const cells = cellsOf(tr);
+    tr.after(h("tr", { class: "more-r" }, h("td", { colspan: cols.length - hidden + 1 }, h("dl", null, cols.map((c, k) => (cells[k].hidden ? [h("dt", null, typeof c.head === "string" ? c.head : c.head?.cloneNode(true)), h("dd", null, [...cells[k].childNodes].map((n) => n.cloneNode(true)))] : null))))));
+  };
+  new ResizeObserver(fit).observe(box);
+}
+
+/** One Tab stop for a list of buttons; the arrow keys move between them by where they are. */
+export function rove(box, sel, { onMove } = {}) {
+  box.addEventListener("keydown", (e) => {
+    const d = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[e.key];
+    const el = e.target.closest(sel);
+    if (!d || !el || e.ctrlKey || e.metaKey || e.altKey) return;
+    const all = [...box.querySelectorAll(sel)].filter((x) => x.offsetParent);
+    const c = (x) => { const r = x.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+    const [x0, y0] = c(el);
+    let best = null, score = Infinity;
+    for (const o of all) {
+      if (o === el) continue;
+      const [x, y] = c(o), along = (x - x0) * d[0] + (y - y0) * d[1], off = Math.abs((x - x0) * d[1]) + Math.abs((y - y0) * d[0]);
+      if (along <= 4) continue;
+      const v = along + off * (d[0] ? 0.9 : 2.5);
+      if (v < score) { score = v; best = o; }
+    }
+    e.preventDefault();
+    if (!best) return;
+    for (const o of all) o.tabIndex = o === best ? 0 : -1;
+    best.focus({ preventScroll: !!onMove });
+    onMove?.(best);
+  });
 }
