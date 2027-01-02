@@ -118,7 +118,7 @@ export default {
         ui.srcs = h("div", { class: "blocks" }); ui.prods = h("div", { class: "blocks" });
         ui.blocks = { src: new Map(), out: new Map() };
         ui.example = h("span", { class: "exd", text: "Example plan" });
-        ui.level = toggle([{ value: "overview", label: "Overview" }, { value: "lines", label: "Lines" }], "overview", (v) => { S.level = v; refresh(); if (v === "lines") ui.mid.scrollTo(ui.mid.scrollWidth, ui.mid.scrollTop); }, { label: "Detail", cls: "levels" });
+        ui.level = toggle([{ value: "overview", label: "Overview" }, { value: "lines", label: "Lines" }], "overview", (v) => { S.level = v; refresh(); if (v === "lines") ui.sheet.box.scrollTo(ui.sheet.box.scrollWidth, ui.sheet.box.scrollTop); }, { label: "Detail", cls: "levels" });
         ui.key = h("div", { class: "keyat" });
         ui.box = h("div", { class: "sheet", "data-results": "" },
           h("section", { class: "edgeP in", "aria-label": "Comes in" }, btn("Add what you have", addInput, { kind: "add", cls: "top0" }), ui.srcs),
@@ -143,8 +143,7 @@ export default {
         plan.append(answer, ui.change, ui.stop, ui.vsheet, ui.key, ui.strip);
       }
       view.append(plan);
-      let w = 0, hh = 0;
-      ui.ro = new ResizeObserver(() => { const el = wide ? ui.mid : ui.vsheet; if (el.clientWidth === w && (!wide || el.clientHeight === hh)) return; w = el.clientWidth; hh = el.clientHeight; if (out) drawSheet(); });
+      ui.ro = new ResizeObserver(() => { const el = wide ? ui.mid : ui.vsheet; if (el.clientWidth === ui.w && (!wide || el.clientHeight === ui.h)) return; if (out) drawSheet(); });
       ui.ro.observe(wide ? ui.mid : ui.vsheet);
       run();
     }
@@ -296,17 +295,18 @@ export default {
       ui.example.hidden = list || !isExample(st) || !!bank;
       const W = ui.mid.clientWidth, H = ui.mid.clientHeight;
       if (!W) return;
+      ui.w = W; ui.h = H;
       ui.mid.setAttribute("aria-label", flow ? `Flow sheet. ${flow.lines.size} line${flow.lines.size === 1 ? "" : "s"}. Arrow keys move between them.` : "Flow sheet");
       let model = null, fits = true;
       const scale = (s) => ui.box.style.setProperty("--S", s);
-      const make = (s, small, tight) => { scale(s); const E = ends(items); return { E, m: wideModel({ res: out.res, flow: flow ?? { lines: new Map(), nets: [], sources: [], products: [] }, W, H, S: s, small, tight, cap: cap(), ends: E }) }; };
+      const make = (s, small, tight, only = true) => { scale(s); const E = ends(items), m = wideModel({ only, res: out.res, flow: flow ?? { lines: new Map(), nets: [], sources: [], products: [] }, W, H, S: s, small, tight, cap: cap(), ends: E }); return m && { E, m }; };
       let at = null;
       // Large if it fits, with its words on more lines if need be; then the usual size.
-      if (W >= 1020 && H >= 500) for (const t of [0, 1]) { at = make(1.2, false, t); if (at.m.fits) break; at = null; }
-      for (let t = 0; !at && t < 3; t++) { at = make(1, false, t); if (!at.m.fits) at = null; }
-      at ??= make(1, false, 0);
-      fits = at.m.fits;
-      if (!fits && S.level !== "lines") for (let t = 0; t < 4; t++) { at = make(1, true, t); if (at.m.fits) break; }
+      if (W >= 1020 && H >= 500) for (const t of [0, 1]) { at = make(1.2, false, t); if (at?.m.fits) break; at = null; }
+      for (let t = 0; !at && t < 3; t++) { at = make(1, false, t); if (!at?.m.fits) at = null; }
+      fits = !!at;
+      if (!fits && S.level !== "lines") for (let t = 0; t < 4; t++) { at = make(1, true, t, t < 3); if (at?.m.fits) break; }
+      at ??= make(1, false, 0, false);
       ui.level.hidden = fits || list || !!bank;
       ui.level.set(S.level === "lines" ? "lines" : "overview");
       model = at.m;
@@ -317,6 +317,7 @@ export default {
         col(ends(items).src, TOP + 8, 14); col(ends(items).out, TOP + 8, 0);
         drawList();
       } else {
+        clear(ui.list);
         for (const e of E.src) placeAt(e.els[0], model.pos.get("src:" + e.item).y);
         for (const e of E.out) for (const [el, dy] of e.els) placeAt(el, model.pos.get("out:" + e.item).y + dy);
         model.short = out.state === "limit" ? out.short : [];
@@ -333,6 +334,7 @@ export default {
     function drawTall() {
       const W = ui.vsheet.clientWidth;
       if (!W) return;
+      ui.w = W;
       if (!flow) { ui.sheet.canvas.hidden = true; ui.key.replaceChildren(); return; }
       ui.sheet.canvas.hidden = false;
       const bank = S.step === "machines" && S.chosen, picks = sourcePicks();
@@ -512,7 +514,7 @@ export default {
     const relay = () => { if (!view.contains(ui.totals)) return; build(); };
     WIDE.addEventListener("change", relay);
     MID.addEventListener("change", relay);
-    document.fonts?.ready.then(() => { if (view.contains(ui.totals)) drawSheet(); });
+    if (document.fonts?.status !== "loaded") document.fonts?.ready.then(() => { if (view.contains(ui.totals)) drawSheet(); });
     build();
     return () => { WIDE.removeEventListener("change", relay); MID.removeEventListener("change", relay); ui.ro.disconnect(); ui.sheet.destroy(); clearTimeout(timer); clearTimeout(sayTimer); view.onkeydown = null; };
   },

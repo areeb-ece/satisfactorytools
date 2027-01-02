@@ -78,7 +78,7 @@ export default {
       ui.canvas = h("div", { class: "canvas joints" }); ui.pan = h("div", { class: wide ? "pan" : "", role: "group", "aria-label": "The build", id: "result", tabindex: "-1" }, ui.canvas);
       const pm = u(perMin(st.item));
       ui.units = [pm];
-      const add = (l, name, kind) => btn(name, () => { l.push(kind === "in" ? { label: "In " + (l.length + 1), rate: 60 } : { label: String.fromCharCode(65 + (l.length % 26)), rate: Math.max(1, tidy(l.reduce((t, x) => t + x.rate, 0) / Math.max(1, l.length))) }); edit(); const all = (kind === "in" ? ui.srcs : ui.prods).querySelectorAll(".rt"); all[all.length - 1]?.focus(); }, { kind: "add" });
+      const add = (l, name, kind) => btn(name, () => { l.push(kind === "in" ? { label: "In " + (l.length + 1), rate: 60 } : { label: String.fromCharCode(65 + (l.length % 26)), rate: Math.max(1, tidy(l.reduce((t, x) => t + x.rate, 0) / Math.max(1, l.length))) }); edit(); run(true); const all = (kind === "in" ? ui.srcs : ui.prods).querySelectorAll(".rt"); all[all.length - 1]?.focus(); }, { kind: "add" });
       const equal = btn("Split equally", () => { for (const x of st.outs) x.rate = 1; edit(); for (const [x, el] of ui.out) el.box?.show(x.rate); }, { kind: "text" });
       if (wide) {
         body.append(h("div", { class: "sheet", "data-results": "" }, h("section", { class: "edgeP in", "aria-label": "Inputs" }, h("h2", null, "In ", pm), ui.srcs, own ? add(st.ins, "Add input", "in") : null), h("div", { class: "mid" }, ui.pan),

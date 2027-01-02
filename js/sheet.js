@@ -65,8 +65,9 @@ const widthAll = (ws, k) => Math.max(0, ...ws.map((w) => widthOf(w.text + (w.aft
 
 // ── models ───────────────────────────────────────────────────────────────────
 const spares = (flow, id) => flow.nets.filter((n) => n.from === id && n.spare > 1e-4);
+const orders = new WeakMap(); // a plan's order, kept while it's tried at each size
 /** Left to right, at scale S. `ends` gives the blocks at the edges: [{ item, h, port }]. */
-export function wideModel({ res, flow, W, H, S = 1, small = false, cap, ends, pad = 48, tight = 0 }) {
+export function wideModel({ res, flow, W, H, S = 1, small = false, cap, ends, pad = 48, tight = 0, only = false }) {
   const sw = small ? 48 : 96 * S, sh = small ? 30 : 60 * S, z = sw / 96, k = S > 1 ? 15 / 13 : 1;
   const ids = [...ends.src.map((s) => ({ id: "src:" + s.item, first: true })), ...[...flow.lines.keys()].map((id) => ({ id })), ...ends.out.map((o) => ({ id: "out:" + o.item, last: true }))];
   const nCols = columns(ids, flow.nets.filter((n) => n.to.length)).count;
@@ -85,9 +86,10 @@ export function wideModel({ res, flow, W, H, S = 1, small = false, cap, ends, pa
   const tr = small ? Math.max(5, 9 - tight * 2) : 14;
   const L = sheetLayout(nodes, flow.nets.map((n) => ({ ...n })), {
     W, H, padT: pad, padB: small ? 40 : 46, x0: small ? 10 : 24, x0Max: small ? 20 : 48, right: small ? 14 : 44, track: tr, stub: small ? 9 : 18, arrow: small ? 14 : 24, gutter: small ? 22 : 64,
-    gapY: small ? 12 : 26, gapLane: small ? 8 : 16, gaps: small ? [26, 18, 12] : [62, 48, 36, 26], maxPitch: 380, branch: tight < 2,
+    gapY: small ? 12 : 26, gapLane: small ? 8 : 16, gaps: small ? [26, 18, 12] : [62, 48, 36, 26], maxPitch: 380, only, memo: orders.get(flow) ?? orders.set(flow, new Map()).get(flow), branch: tight < 2,
     text: small ? null : (t, net) => (t.out || (net.from.startsWith("src:") && net.to.length === 1) ? null : fmt(t.rate)), width: (t) => widthOf(t, 12.5 * k, 600),
   });
+  if (!L) return null;
   for (const [id, p] of plates) {
     Object.assign(p, { x: L.pos.get(id).x, y: L.pos.get(id).y });
     const sp = spares(flow, id), n = flow.nets.filter((t) => t.from === id && t.to.length).length, outs = symbolOf(p.sym).outs(n + sp.length);

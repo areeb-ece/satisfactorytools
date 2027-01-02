@@ -217,7 +217,8 @@ export function search(text, kind = "all") {
   const hit = sorted.filter((id) => KINDS[kind](id) && itemName(id).toLowerCase().includes(t));
   return t ? hit.sort((a, b) => itemName(b).toLowerCase().startsWith(t) - itemName(a).toLowerCase().startsWith(t)) : hit;
 }
-export const byName = (name) => { const t = name.trim().toLowerCase(); return sorted.find((id) => itemName(id).toLowerCase() === t) ?? null; };
+const byName = (name) => { const t = name.trim().toLowerCase(); return sorted.find((id) => itemName(id).toLowerCase() === t) ?? null; };
+const UNFIT = { made: (n) => `No recipe makes ${n}.`, machine: (n) => `No recipe makes ${n}.`, sink: (n) => `${n} can’t be sunk.` };
 
 /** A search box with its matches listed under it: arrows move, Enter picks, Escape closes.
  *  @param {(text) => {group?: string, id: string, label: string}[]} find */
@@ -281,6 +282,7 @@ export function itemBox(value, onChange, { kind = "made", lead = () => [], leadN
   box.input.addEventListener("change", commit);
   function commit() {
     const t = box.input.value, id = byName(t);
+    if (id && !KINDS[kind](id)) return flag(box.input, UNFIT[kind](itemName(id)));
     if (id && id !== now) { now = id; flag(box.input, null); onChange(id); } else if (id) flag(box.input, null);
     else flag(box.input, t.trim() ? `Nothing is called “${t.trim()}”.` : "Pick an item.");
   }

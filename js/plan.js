@@ -117,7 +117,7 @@ export function carry(tool, defaults, values) {
   return next;
 }
 export const carried = new Set(); // tools the plan has filled in while this page has been open
-export const ownOf = (tool) => { const v = load(ownKey(tool), { none: true }); return v.none ? null : v; };
+export const ownOf = (tool) => { const v = load(ownKey(tool), {}); return Object.keys(v).length ? v : null; };
 export const dropOwn = (tool) => drop(ownKey(tool));
 export function bringBack(tool) { const v = ownOf(tool); if (v) { save(tool, v); dropOwn(tool); carried.delete(tool); } return v; }
 

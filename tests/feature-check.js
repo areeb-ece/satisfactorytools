@@ -1,42 +1,17 @@
-/* Every feature, in a real browser, at desktop and phone width (needs Playwright, like
- * browser-check.js). Each check drives the page the way a player would — clicks, typing,
- * the keyboard — and looks at what changed. It prints one line per check and exits 1 if
- * any failed. Run it offline or with the shared design:
+/* Every feature, in a real browser, at desktop and phone width (see site.js). Each check
+ * drives the page the way a player would (clicks, typing, the keyboard) and looks at what
+ * changed. It prints one line per check and exits 1 if any failed.
  *   npm run test:features
- *   DESIGN_DIR=../areeb-ece.github.io/public/design npm run test:features */
-import http from "node:http";
+ *   WIDTH=desktop npm run test:features    (or WIDTH=phone: one half, so they can run side by side) */
 import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
-
-const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const BASE_PATH = "/satisfactorytools/";
-const DESIGN = process.env.DESIGN_DIR && path.resolve(process.env.DESIGN_DIR);
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".json": "application/json" };
-
-const server = http.createServer((req, res) => {
-  const url = decodeURIComponent(new URL(req.url, "http://x").pathname);
-  let file = null;
-  if ((url.startsWith("/design/") || url.startsWith("/fonts/")) && !DESIGN) { res.writeHead(200, { "Content-Type": TYPES[path.extname(url)] || "text/plain" }); res.end(); return; }
-  if (url.startsWith("/design/")) file = path.join(DESIGN, path.basename(url));
-  else if (url.startsWith("/fonts/")) file = path.join(DESIGN, "..", "fonts", path.basename(url));
-  else if (url.startsWith(BASE_PATH)) file = path.join(ROOT, url.slice(BASE_PATH.length) || "index.html");
-  if (!file || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
-  res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" });
-  fs.createReadStream(file).pipe(res);
-});
-await new Promise((r) => server.listen(0, "127.0.0.1", r));
-const origin = `http://127.0.0.1:${server.address().port}`;
-const base = origin + BASE_PATH;
-const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
+import { TOOLS, base, browser, close, watch } from "./site.js";
 
 const results = [];
-let page, tag;
+let page, tag, desktop;
 const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 async function check(name, fn) {
   try { await fn(); results.push([tag, "ok", name]); console.log(`ok   ${tag.padEnd(7)} ${name}`); }
-  catch (e) { results.push([tag, "FAIL", name, e.message]); console.log(`FAIL ${tag.padEnd(7)} ${name}\n       ${e.message.split("\n")[0]}`); }
+  catch (e) { results.push([tag, "FAIL", name, e.message]); console.log(`FAIL ${tag.padEnd(7)} ${name}\n       ${e.message.split("\n").slice(0, 3).join(" ")}`); }
 }
 const wait = (ms = 350) => page.waitForTimeout(ms);
 async function go(route, { fresh = false } = {}) {
@@ -48,750 +23,861 @@ async function go(route, { fresh = false } = {}) {
 const store = (k) => page.evaluate((k) => JSON.parse(localStorage.getItem("satisfactorytools." + k)), k);
 const setStore = (k, v) => page.evaluate(([k, v]) => localStorage.setItem("satisfactorytools." + k, JSON.stringify(v)), [k, v]);
 const text = (sel) => page.locator(sel).first().textContent();
-const toastSays = (t) => page.locator(".sd-toast", { hasText: t }).waitFor({ timeout: 3000 });
+const says = (t) => page.locator("#message .msg", { hasText: t }).waitFor({ timeout: 3000 });
 const field = (label) => page.getByLabel(label, { exact: true });
+const gone = (loc, msg) => loc.waitFor({ state: "detached", timeout: 2000 }).catch(() => ok(false, msg));
+const press = (name, where = page) => where.getByRole("button", { name, exact: true }).first().click();
 const hash = () => page.evaluate(() => location.hash);
-async function openNav() { if (!(await page.isVisible("#nav"))) { await page.click("#btnNav"); await page.locator("#nav").waitFor(); } }
+const line = (id) => page.locator(`#result [data-line="${id}"]`);
+const lines = () => page.locator("#result [data-line]");
+const focused = (sel) => page.evaluate((s) => !!document.activeElement?.matches(s), sel);
+/** What's typed in a searching box, then Enter. */
+const pick = async (box, name) => { await box.fill(name); await box.press("Enter"); await wait(250); };
+/** The planner's form: at the edges of the sheet, or behind "Change" on a phone. */
+const form = async (on = true) => { if (desktop) return; const open = await page.locator(".editor").count() > 0; if (open !== on) await press(on ? "Change" : "Done"); };
+/** The plan's own actions: in the Plan menu, or at the foot of the phone's form. */
+const actions = async () => { if (desktop) { if (!(await page.locator("details.menu[open]").count())) await page.locator(".answer .menu summary").click(); return page.locator(".answer .menu"); } await form(); return page.locator(".editor .more"); };
+const action = async (name) => { await press(name, await actions()); await wait(250); };
+const link = (o) => "planner?p=" + Buffer.from(typeof o === "string" ? o : JSON.stringify(o)).toString("base64url");
+const totals = () => text(".totals");
 
-// WIDTH=desktop or WIDTH=phone runs one of the two, so they can run side by side.
 for (const [w, h, t] of [[1360, 900, "desktop"], [390, 844, "phone"]].filter((x) => !process.env.WIDTH || process.env.WIDTH === x[2])) {
-  tag = t;
-  const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: t === "phone", permissions: ["clipboard-read", "clipboard-write"] });
+  tag = t; desktop = t === "desktop";
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: !desktop, permissions: ["clipboard-read", "clipboard-write"], acceptDownloads: true });
   page = await ctx.newPage();
-  const errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
-  const desktop = t === "desktop";
+  page.setDefaultTimeout(8000);
+  const seen = await watch(page);
 
   // ── the shell ────────────────────────────────────────────────────────────
-  await check("home: ten tools, the planner card opens the planner", async () => {
+  await check("the address with no tool opens the planner, then the last tool used", async () => {
     await go("", { fresh: true });
-    ok((await page.locator(".tcard").count()) === 10, "10 tool cards");
-    await page.click(".tcard.lead");
-    await wait(200);
-    ok((await hash()) === "#/planner", "hash #/planner");
-    ok((await page.title()) === "Production planner · Satisfactory Tools", "page title");
+    ok((await page.title()) === "Production planner · Satisfactory Tools", "the planner first");
+    await go("sink");
+    await page.goto(base); await page.reload(); await wait(200);
+    ok((await page.title()) === "AWESOME Sink · Satisfactory Tools", "then the last one used");
   });
-  await check("tool list: every tool opens from it and is marked current", async () => {
+  await check("ten tools: each opens from the tabs (or Go to, on a phone) and is marked current", async () => {
+    ok((await page.locator("#tabs a").count()) === 10, "10 tools");
     for (const id of ["planner", "items", "compare", "milestones", "overclock", "extract", "power", "splitters", "logistics", "sink"]) {
-      await openNav();
-      await page.click(`#nav a[data-id="${id}"]`);
+      if (desktop) await page.click(`#tabs a[data-id="${id}"]`);
+      else { await page.click("#where"); await page.locator("dialog.goto [role=option]").nth(await page.$$eval("#tabs a", (l, id) => l.findIndex((a) => a.dataset.id === id), id)).click(); }
       await wait(150);
       ok((await hash()) === "#/" + id, "hash for " + id);
-      ok((await page.locator(`#nav a[data-id="${id}"]`).getAttribute("aria-current")) === "page", "current " + id);
-      ok(await page.locator("#view h1").isVisible(), "title of " + id);
+      ok((await page.locator(`#tabs a[data-id="${id}"]`).getAttribute("aria-current")) === "page", "current " + id);
+      const title = await text("h1");
+      ok(title && (await page.title()).startsWith(title), "title of " + id);
+      if (!desktop) ok((await text("#where span")) === title, "named at the top");
     }
   });
-  await check("tool list drawer: opens, takes focus, Escape and a click outside close it", async () => {
-    await go(desktop ? "planner" : "overclock");
-    ok(await page.isHidden("#nav"), "folded away");
-    await page.click("#btnNav");
-    ok(await page.isVisible("#nav"), "opens");
-    ok((await page.getAttribute("#btnNav", "aria-expanded")) === "true", "aria-expanded");
-    ok(await page.evaluate(() => document.getElementById("nav").contains(document.activeElement)), "focus moves in");
-    ok(await page.evaluate(() => document.getElementById("stage").inert), "page behind is inert");
+  await check("Go to: opens with its button and Ctrl+K, takes focus, Escape and a press outside close it", async () => {
+    await go("overclock");
+    const b = desktop ? "#find" : "#where", dlg = page.locator("dialog.goto");
+    await page.click(b);
+    ok(await dlg.isVisible(), "opens");
+    ok((await page.getAttribute(b, "aria-expanded")) === "true", "aria-expanded");
+    ok(await focused("dialog.goto input"), "focus moves in");
     await page.keyboard.press("Escape");
-    ok(await page.isHidden("#nav"), "Escape closes");
-    ok(await page.evaluate(() => document.activeElement.id === "btnNav"), "focus returns to the button");
-    await page.click("#btnNav");
-    await page.mouse.click(w - 10, h / 2);
-    ok(await page.isHidden("#nav"), "click outside closes");
+    await gone(dlg, "Escape closes");
+    ok(await focused(b), "focus returns to the button");
+    await page.keyboard.press("Control+k");
+    ok(await dlg.isVisible(), "Ctrl+K");
+    await page.mouse.click(w - 10, h - 10);
+    await gone(dlg, "a press outside closes");
   });
-  await check("unknown route shows the home page", async () => {
+  await check("Go to: finds a tool, an item and a line of the plan", async () => {
+    await go("overclock", { fresh: true });
+    const to = async (name) => { await page.keyboard.press("Control+k"); await pick(page.locator("dialog.goto input"), name); };
+    await to("drone");
+    ok((await hash()) === "#/logistics", "a tool");
+    await to("supercomputer");
+    ok((await hash()) === "#/items/ComputerSuper", "an item: " + await hash());
+    await to("screw");
+    ok((await hash()) === "#/planner", "a line opens the planner");
+    ok((await line("Screw").getAttribute("aria-pressed")) === "true" && await focused('[data-line="Screw"]'), "with that line chosen and focused");
+    await page.keyboard.press("Control+k");
+    await page.locator("dialog.goto input").fill("zzzz");
+    ok(await page.getByText("Nothing here is called “zzzz”.").isVisible(), "says so when nothing matches");
+    await page.keyboard.press("Escape");
+  });
+  await check("unknown route shows a tool, not a blank page", async () => {
     await go("nonsense/route");
-    ok((await text("#view h1")) === "Satisfactory Tools", "home title");
+    ok((await text("#view")).trim().length > 0 && (await text("h1")) === "Production planner", "the last tool used");
   });
-  await check("skip button moves focus to the tool's title", async () => {
+  await check("light and dark: follows a saved choice, writes only the shared entry's theme", async () => {
+    await page.evaluate(() => localStorage.setItem("design.settings", JSON.stringify({ theme: "synthwave", font: "mono", sky: false })));
+    await page.reload(); await wait(200);
+    const scheme = () => page.getAttribute("html", "data-scheme");
+    ok((await scheme()) === "dark", "an old dark theme is dark");
+    ok((await page.getAttribute("#scheme", "aria-checked")) === "true", "the switch says so");
+    await page.click("#scheme");
+    ok((await scheme()) === "light", "switches");
+    const s = await page.evaluate(() => JSON.parse(localStorage.getItem("design.settings")));
+    ok(JSON.stringify(s) === JSON.stringify({ theme: "light", font: "mono", sky: false }), "other fields are left alone: " + JSON.stringify(s));
+    await page.reload(); await wait(200);
+    ok((await scheme()) === "light", "remembered");
+    await page.evaluate(() => localStorage.removeItem("design.settings"));
+  });
+  await check("skip button moves focus to the result", async () => {
     await go("overclock");
     await page.keyboard.press("Tab");
-    ok(await page.evaluate(() => document.activeElement.id === "skip"), "skip is the first stop");
+    ok(await focused("#skip"), "skip is the first stop");
     await page.keyboard.press("Enter");
-    ok(await page.evaluate(() => document.activeElement.tagName === "H1"), "h1 focused");
+    ok(await focused("#result"), "the result is focused");
+    ok((await hash()) === "#/overclock", "the address is left alone");
   });
   await check("visible focus on the first 20 keyboard stops", async () => {
-    await go("overclock");
-    for (let i = 0; i < 20; i++) {
-      await page.keyboard.press("Tab");
-      const v = await page.evaluate(() => { const e = document.activeElement, s = getComputedStyle(e); return e === document.body || (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== "none"; });
-      ok(v, "stop " + (i + 1) + " has no visible focus");
+    for (const r of ["overclock", "planner"]) {
+      await go(r);
+      for (let i = 0; i < 20; i++) {
+        await page.keyboard.press("Tab");
+        const v = await page.evaluate(() => { const e = document.activeElement, s = getComputedStyle(e); return e === document.body || (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== "none"; });
+        ok(v, r + ": stop " + (i + 1) + " has no visible focus");
+      }
     }
   });
-  await check("item links open the item", async () => {
+  await check("item links open the item, and Back comes back", async () => {
     await go("items/Computer");
     const a = page.locator("#view table a[href^='#/items/']").first();
     const target = await a.getAttribute("href");
     await a.click();
     await wait(200);
     ok((await hash()) === target, "hash " + target);
+    await page.goBack(); await wait(200);
+    ok((await text(".idetail h2")) === "Computer", "Back");
   });
-  await check("a number out of range: inline error, results dimmed and unchanged, fixed again", async () => {
+  await check("a number out of range: inline error, results marked and unchanged, fixed again", async () => {
     await go("overclock", { fresh: true });
-    const head = await text(".tgrid > :last-child h2");
-    await field("Target").fill("-5");
+    const box = field("Make, /min"), rows = () => text(".octbl tbody"), before = await rows();
+    for (const bad of ["-5", "abc", ""]) {
+      await box.fill(bad);
+      await wait(200);
+      ok(await page.locator(".err", { hasText: "Type a number above 0." }).isVisible(), "error message for “" + bad + "”");
+      ok((await box.getAttribute("aria-invalid")) === "true", "aria-invalid");
+      ok(await page.getByText("Last valid layouts").isVisible(), "says what's shown");
+      ok((await rows()) === before, "results unchanged");
+    }
+    await box.fill("45");
     await wait(200);
-    ok(await page.locator(".sd-error", { hasText: "Enter a number" }).isVisible(), "error message");
-    ok((await field("Target").getAttribute("aria-invalid")) === "true", "aria-invalid");
-    ok(await page.locator("#view.is-stale").count() === 1, "results marked stale");
-    ok((await text(".tgrid > :last-child h2")) === head, "results unchanged");
-    await field("Target").fill("45");
-    await wait(200);
-    ok((await page.locator(".sd-error").count()) === 0 && (await page.locator("#view.is-stale").count()) === 0, "error and dimming gone");
-    ok((await text(".tgrid > :last-child h2")).startsWith("45"), "results follow");
+    ok((await page.locator(".err").count()) === 0 && (await page.locator("[data-stale]").count()) === 0, "error and marks gone");
+    ok((await rows()) !== before, "results follow");
   });
-  await check("a wrong number dims the results it feeds, and only those", async () => {
-    const dim = (sel) => page.locator(sel).first().evaluate((e) => { let o = 1; for (; e; e = e.parentElement) o *= +getComputedStyle(e).opacity; return Math.round(o * 10) / 10; });
-    const drone = ".tgrid > .card:nth-child(2) .stats", train = ".tgrid > .card:nth-child(1) .stats";
+  await check("a wrong number marks the results it feeds, and only those", async () => {
+    const stale = (sel) => page.locator(sel).first().evaluate((e) => !!e.closest("[data-stale]"));
+    const only = async (what, label, bad, yes, no) => { await field(label).fill(bad); await wait(300); ok((await stale(yes)) && !(await stale(no)), what); };
     await go("logistics", { fresh: true });
-    await field("Freight Cars").fill("-1");
-    await wait(400);
-    ok((await dim(train)) === 0.4 && (await dim(drone)) === 1, "the train's results, not the drone's");
-    await field("Freight Cars").fill("3");
-    await wait(400);
-    ok((await dim(train)) === 1, "lit again");
+    await only("the train's results, not the drone's", "Freight Cars", "-1", "section:not(.second) .totals", ".second .totals");
+    await field("Freight Cars").fill("3"); await wait(300);
+    ok(!(await stale("section:not(.second) .totals")), "right again");
     await go("milestones", { fresh: true });
-    await field("Deliver it over").fill("-1");
-    await wait(400);
-    ok((await dim(".card .tw")) === 0.4 && (await dim(".tiers")) === 1, "the totals, not the checklist");
+    if (!desktop) await press("Parts to deliver (53)").catch(() => page.locator('[data-v="parts"]').click());
+    await only("the parts, not the checklist", "Make them over, minutes", "-1", ".parts table", ".tiers");
     await go("power", { fresh: true });
-    if (!(await field("Impure").isVisible())) await page.getByText("Geothermal").first().click();
-    await field("Impure").fill("-1");
-    await wait(400);
-    ok((await dim(".card.tune .stats")) === 0.4 && (await dim(".tgrid > :last-child table")) === 1, "the geysers, not the generators");
+    await only("the geysers, not the generators", "Impure geysers", "-1", ".geo", ".tbl");
     await go("extract", { fresh: true });
-    await field("For a target of").fill("-1");
-    await wait(400);
-    ok((await dim(".answer")) === 0.4 && (await dim(".tgrid > :last-child .stats")) === 1, "the target's answer only");
+    await field("Clock, %").fill("-1"); await wait(300);
+    ok(await stale(".answer .totals"), "the miner's answer");
     await go("compare/Computer", { fresh: true });
-    await field("Rate").fill("-1");
-    await wait(400);
-    ok((await dim(".tw")) === 0.4, "the comparison");
+    await page.getByLabel(/^Make/).fill("-1"); await wait(300);
+    ok(await stale(".cmpt"), "the comparison");
+    await go("planner", { fresh: true });
+    await form();
+    await field("Rotor, /min").fill("x"); await wait(300);
+    ok(await page.getByText("Last valid plan").isVisible() && /61/.test(await totals()), "the planner keeps its last valid plan");
     await go("overclock", { fresh: true });
   });
-  if (desktop) await check("number boxes show the whole number", async () => {
+  await check("number boxes show the whole number", async () => {
     await setStore("splitters", { item: "IronIngot", belt: 5, ins: [{ label: "A", rate: 1234.5 }], outs: [{ label: "B", rate: 1 }, { label: "C", rate: 217.583 }] });
     await setStore("planner", { targets: [{ item: "Water", rate: 1234.5 }, { item: "Rotor", rate: 217.583 }] });
     for (const r of ["splitters", "planner"]) {
       await go(r);
-      const cut = await page.$$eval(".ws-side .irow input[type=number]", (es) => es.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.value));
-      ok(cut.length === 0, r + ": cut off " + cut.join(", "));
-      const room = await page.$$eval(".ws-side .irow input[type=number]", (es) => es.map((e) => {
-        const c = getComputedStyle(e), px = (k) => parseFloat(c[k]), g = document.createElement("canvas").getContext("2d"); g.font = `${c.fontSize} ${c.fontFamily}`;
-        const arrows = c.appearance === "textfield" ? 0 : 16;
-        return e.offsetWidth - px("borderLeftWidth") - px("borderRightWidth") - px("paddingLeft") - px("paddingRight") - arrows - g.measureText(e.value).width;
+      if (r === "planner") await form();
+      const room = await page.$$eval("#view input.num", (es) => es.filter((e) => e.offsetParent).map((e) => {
+        const c = getComputedStyle(e), px = (k) => parseFloat(c[k]), g = document.createElement("canvas").getContext("2d"); g.font = `${c.fontWeight} ${c.fontSize} ${c.fontFamily}`;
+        return [e.value, Math.round(e.clientWidth - px("paddingLeft") - px("paddingRight") - g.measureText(e.value || e.placeholder).width), e.scrollWidth > e.clientWidth];
       }));
-      ok(room.every((x) => x >= 0), r + ": room left " + room.map(Math.round).join(", "));
+      ok(room.length > 1 && room.every(([, left, cut]) => left >= 0 && !cut), r + ": " + JSON.stringify(room));
     }
-    await page.evaluate(() => ["splitters", "planner"].forEach((k) => localStorage.removeItem("satisfactorytools." + k)));
     await go("overclock", { fresh: true });
   });
   await check("an unknown item name: inline error, then a real one works", async () => {
-    await field("Product").fill("Motorr");
-    await field("Product").press("Tab");
-    ok(await page.locator(".sd-error", { hasText: "No item is called “Motorr”" }).isVisible(), "error message");
-    await field("Product").fill("Rotor");
-    await field("Product").press("Tab");
-    await wait(200);
-    ok((await page.locator(".sd-error").count()) === 0, "error gone");
-    ok((await text(".tgrid > :last-child h2")).includes("Rotor"), "results for Rotor");
+    const box = field("Product");
+    await box.fill("Motorr");
+    await box.press("Tab");
+    ok(await page.locator(".err", { hasText: "Nothing is called “Motorr”." }).isVisible(), "error message");
+    await pick(box, "Rotor");
+    ok((await page.locator(".err").count()) === 0, "error gone");
+    ok((await store("overclock")).item === "Rotor" && (await box.inputValue()) === "Rotor", "Rotor chosen");
   });
   await check("each tool keeps its inputs after a reload", async () => {
     await go("overclock");
-    await field("Target").fill("37");
-    await page.reload();
-    await wait(200);
-    ok((await field("Target").inputValue()) === "37", "overclock target");
+    await field("Make, /min").fill("37");
+    await page.reload(); await wait(200);
+    ok((await field("Make, /min").inputValue()) === "37", "overclock target");
     ok((await store("overclock")).target === 37, "saved under satisfactorytools.overclock");
   });
 
   // ── production planner ───────────────────────────────────────────────────
-  const products = ".ws-side .panel:has(> h2:text-is('Products')) .irow";
-  await check("planner: the default factory (3 products, 61 machines, 412.5 iron ore)", async () => {
+  await check("planner: the example (3 products, 7 lines, 61 machines, 412.5 iron ore), and it says so", async () => {
     await go("planner", { fresh: true });
-    await page.locator(".line").first().waitFor();
-    ok((await page.locator(products).count()) === 3, "3 product rows");
-    ok((await page.locator(".line > header b").first().textContent()) === "Iron Ingot", "first line");
-    ok((await page.locator('.fc-card[data-id^="m:"]').count()) === 61, "61 machine cards");
-    ok((await text('.fc-card[data-id="src:OreIron"]')).includes("412.5"), "412.5 ore");
+    await lines().first().waitFor();
+    ok((await lines().count()) === 7, "7 lines");
+    ok(/61\s*machines/.test(await totals()), "61 machines");
+    ok((await line("IngotIron").getAttribute("aria-label")).startsWith("Iron Ingot. 14 Smelters at 98.21%. Takes 412.5 Iron Ore."), "said in words");
+    ok((await text(desktop ? '[data-src="OreIron"]' : ".row.src")).includes("412.5"), "412.5 ore");
+    ok(await page.getByText("Example plan").isVisible(), "called an example");
+    await form();
+    ok((await page.locator("[data-product]").count()) === 3, "3 products");
   });
-  await check("planner: add a product (focus goes to it) and remove it", async () => {
-    await page.getByRole("button", { name: "Add product" }).click();
-    ok((await page.locator(products).count()) === 4, "4 rows");
-    ok(await page.evaluate(() => [...document.querySelectorAll(".ws-side .panel .irow")][3]?.contains(document.activeElement)), "focus in the new row");
-    await page.locator(products).last().locator(".xbtn").click();
-    ok((await page.locator(products).count()) === 3, "back to 3");
+  await check("planner: add a product (focus goes to it), remove it, and take that back", async () => {
+    await press("Add product");
+    await pick(page.locator("dialog.pick input"), "Cable");
+    ok((await page.locator("[data-product]").count()) === 4, "4 products");
+    ok(await page.evaluate(() => document.activeElement?.closest("[data-product]")?.dataset.product === "Cable"), "focus in the new one");
+    ok(!(await page.getByText("Example plan").isVisible()), "no longer the example");
+    await press("Remove Cable");
+    ok((await page.locator("[data-product]").count()) === 3, "back to 3");
+    await page.locator("#message").getByRole("button", { name: "Undo" }).click();
+    ok((await page.locator("[data-product]").count()) === 4, "Undo");
+    await press("Remove Cable");
   });
-  await check("planner: a new rate recalculates the factory", async () => {
-    const before = await text(".panel.results .stats");
-    await page.getByLabel("Rate for Modular Frame").fill("20");
+  await check("planner: a new rate recalculates, and keeps the chosen line", async () => {
+    await form(false);
+    await line("Screw").click();
+    await form();
+    const before = await totals();
+    await field("Modular Frame, /min").fill("20");
     await wait(500);
-    ok((await text(".panel.results .stats")) !== before, "stats changed");
+    ok((await totals()) !== before, "totals changed");
     ok((await store("planner")).targets[0].rate === 20, "saved");
+    ok((await line("Screw").getAttribute("aria-pressed")) === "true", "Screw still chosen");
+    await page.locator(".strip .x").click();
   });
-  await check("planner: inputs you already have (fold, empty rate allowed)", async () => {
-    await page.locator("summary", { hasText: "Inputs you already have" }).click();
-    await page.getByRole("button", { name: "Add input" }).click();
-    const row = page.locator(".fold:has-text('Inputs you already have') .irow").last();
-    await row.locator("input[type=text]").fill("Iron Ingot");
-    await row.locator("input[type=number]").fill("");
-    await row.locator("input[type=text]").press("Tab");
-    await wait(500);
-    const s = await store("planner");
-    ok(s.inputs.length === 1 && s.inputs[0].item === "IronIngot" && s.inputs[0].rate == null, "saved input with any rate");
-    ok((await text(".fold:has-text('Inputs you already have') .fold-s")) === "1 input", "summary says 1 input");
-    ok((await text(".ws-side .panel.results")).includes("your input"), "used as a source");
+  await check("planner: an item that's changed in place keeps its rate", async () => {
+    await page.locator('[data-product="Rotor"] .nameb').click();
+    await pick(page.locator("dialog.pick input"), "Motor");
+    const s = (await store("planner")).targets;
+    ok(s[1].item === "Motor" && s[1].rate === 10, "Rotor became Motor, still 10: " + JSON.stringify(s));
   });
-  await check("planner: options (objective, clock cap) save and show in the summary", async () => {
-    await page.locator("summary", { hasText: "Options" }).click();
-    await page.getByRole("radio", { name: "Machines" }).click();
-    await page.locator(".fold:has-text('Options') select").selectOption("1.5");
-    await wait(500);
+  await check("planner: what you already have (no limit, then a limit)", async () => {
+    await go("planner", { fresh: true });
+    await form();
+    await press("Add what you have");
+    await pick(page.locator("dialog.pick input"), "Iron Ingot");
+    let s = await store("planner");
+    ok(s.inputs.length === 1 && s.inputs[0].item === "IronIngot" && s.inputs[0].rate == null, "saved with no limit");
+    ok((await line("IngotIron").count()) === 0, "nothing smelts now");
+    await field("Iron Ingot, at most, /min").fill("200"); await wait(500);
+    s = await store("planner");
+    ok(s.inputs[0].rate === 200 && (await line("IngotIron").count()) === 1, "the rest is smelted");
+    await press("Remove Iron Ingot"); await wait(300);
+    ok((await store("planner")).inputs.length === 0, "removed");
+  });
+  await check("planner: miner and purity change the count, not the plan or its link", async () => {
+    const before = JSON.stringify(await store("planner")), count = async () => (desktop ? text('[data-src="OreIron"] .sym text') : text(".row.src .sym text"));
+    ok((await count()) === "2", "2 Mk.3 miners");
+    await field("Iron Ore: miner").selectOption("MinerMk1");
+    await field("Iron Ore: node purity").selectOption("impure"); await wait(200);
+    ok((await count()) === "14", "14 Mk.1 on impure nodes");
+    ok(JSON.stringify(await store("planner")) === before && (await store("sources")).OreIron.by === "MinerMk1", "saved on its own");
+    await page.reload(); await wait(300);
+    ok((await count()) === "14", "remembered");
+  });
+  await check("planner: options (use the least, clock, belts) save and recalculate", async () => {
+    await go("planner", { fresh: true });
+    await form();
+    await field("Use the least").selectOption({ label: "machines" });
+    await field("Clock up to").selectOption("1.5"); await wait(400);
     const s = await store("planner");
     ok(s.objective === "machines" && s.maxClock === 1.5, "saved");
-    ok((await text(".fold:has-text('Options') .fold-s")).startsWith("Fewest machines · up to 150%"), "summary");
-    await page.getByRole("radio", { name: "Machines" }).press("ArrowRight");
-    ok((await store("planner")).objective === "power", "arrow key moves the choice");
+    const n = parseInt(await totals());
+    ok(n < 61, "fewer machines: " + n);
   });
-  await check("planner: the recipe dialog (filter, toggle, all on, standard only, close)", async () => {
-    await page.getByRole("button", { name: "Choose recipes…" }).click();
-    const dlg = page.locator("dialog.dialog");
+  await check("planner: the recipe panel (filter, toggle, all on, standard only, close)", async () => {
+    const open = () => page.locator('button[aria-haspopup="dialog"][title="Choose recipes"]').click(), dlg = page.locator("dialog.recipes"), groups = dlg.locator("fieldset");
+    await open();
     ok(await dlg.isVisible(), "opens");
-    const all = await dlg.locator(".recgroup").count();
-    await dlg.locator("input[type=search]").fill("screw");
-    ok((await dlg.locator(".recgroup").count()) < all, "filter narrows");
-    await dlg.locator("input[type=search]").fill("zzzz");
-    ok(await dlg.getByText("No recipe or item matches").isVisible(), "says nothing matches");
-    await dlg.locator("input[type=search]").fill("");
-    await dlg.locator(".recgroup input[type=checkbox]").first().click();
-    await wait(300);
+    ok(await dlg.getByRole("heading", { name: "In this plan" }).isVisible(), "the plan's recipes first");
+    const all = await groups.count(), filter = dlg.getByLabel("Filter recipes");
+    await filter.fill("screw");
+    ok((await groups.count()) < all, "filter narrows");
+    await filter.fill("zzzz");
+    ok(await dlg.getByText("Nothing is called “zzzz”.").isVisible(), "says nothing matches");
+    await filter.fill("");
+    await dlg.locator("input[type=checkbox]").first().click(); await wait(300);
     const s1 = await store("planner");
     ok(s1.alts.length + s1.off.length > 0, "toggle saved");
-    await dlg.getByRole("button", { name: "All alternates on" }).click();
+    await press("All alternates on", dlg);
     ok((await store("planner")).alts.length > 20, "all alternates on");
-    await dlg.getByRole("button", { name: "Standard recipes only" }).click();
+    await press("Standard recipes only", dlg);
     const s2 = await store("planner");
     ok(s2.alts.length === 0 && s2.off.length === 0, "standard only");
     await page.keyboard.press("Escape");
-    await wait(300); // the dialog fades out
-    ok(await dlg.isHidden(), "Escape closes");
-    await page.getByRole("button", { name: "Choose recipes…" }).click();
-    await dlg.getByRole("button", { name: "Done" }).click();
-    await wait(300);
-    ok(await dlg.isHidden(), "Done closes");
+    await gone(dlg, "Escape closes");
+    await open();
+    await press("Close", dlg);
+    await gone(dlg, "Close closes");
   });
-  await check("planner: an impossible plan offers recipes to turn on, and one fixes it", async () => {
+  await check("planner: a recipe that's off: says what can't be made, offers it, and that fixes it", async () => {
     await setStore("planner", { targets: [{ item: "IronPlate", rate: 60 }], inputs: [], alts: [], off: ["IronPlate"], objective: "resources", maxClock: 1, tab: "factory", view: "machines" });
-    await page.reload();
-    await wait(400);
-    ok(await page.locator(".panel:has(h2:text-is('No plan'))").isVisible(), "No plan panel");
-    const fix = page.locator(".panel:has(h2:text-is('No plan')) button", { hasText: "Turn on" }).first();
-    await fix.click();
-    await page.locator(".line").first().waitFor({ timeout: 3000 });
+    await page.reload(); await wait(300);
+    ok((await text(".stop")).includes("Can’t be made. Nothing turned on makes Iron Plate."), "says so: " + await text(".stop"));
+    await press("Turn on Iron Plate");
+    await line("IronPlate").waitFor({ timeout: 3000 });
+    ok((await page.locator(".stop").count()) === 0, "fixed");
   });
-  await check("planner: no products shows the empty state", async () => {
+  await check("planner: a limit that's too low: names the shortage, raises it, or makes less", async () => {
+    const low = { targets: [{ item: "ModularFrame", rate: 10 }, { item: "Rotor", rate: 10 }, { item: "IronPlateReinforced", rate: 5 }], inputs: [{ item: "OreIron", rate: 300 }] };
+    await setStore("planner", low); await page.reload(); await wait(300);
+    ok((await text(".stop")).includes("Iron Ore is 112.5 /min short."), "named");
+    ok((await totals()).startsWith("Would take 61 machines"), "and what it would take");
+    await press("Raise limit to 412.5"); await wait(200);
+    ok((await page.locator(".stop").count()) === 0 && (await store("planner")).inputs[0].rate === 412.5, "raised");
+    await setStore("planner", low); await page.reload(); await wait(300);
+    await press("Make 72.7% instead"); await wait(200);
+    const s = await store("planner");
+    ok((await page.locator(".stop").count()) === 0 && s.targets[0].rate > 7.2 && s.targets[0].rate < 7.3, "made less: " + s.targets[0].rate);
+    await setStore("planner", low); await page.reload(); await wait(300);
+    await press("Use other recipes");
+    ok((await text("dialog.recipes")).includes("These take less Iron Ore."), "recipes that take less");
+    await page.keyboard.press("Escape");
+  });
+  await check("planner: no products: says so, and one can be added", async () => {
     await setStore("planner", { targets: [], inputs: [], alts: [], off: [], objective: "resources", maxClock: 1, tab: "factory", view: "machines" });
-    await page.reload();
-    await wait(400);
-    ok(await page.getByText("No factory yet").isVisible(), "empty state");
-    ok(await page.getByText("Add at least one product.").isVisible(), "hint in the product list");
+    await page.reload(); await wait(300);
+    ok(await page.getByText(desktop ? "Nothing to make yet" : "Add a product to see what it takes.").isVisible(), "empty state");
+    await form();
+    await press("Add product");
+    await pick(page.locator("dialog.pick input"), "Iron Plate");
+    ok((await lines().count()) === 2, "a plan");
   });
-  await check("planner: tabs (Lines, Sources, Totals), remembered, arrow keys", async () => {
+  if (desktop) await check("planner: the List has every line, its totals agree, and it's remembered", async () => {
     await go("planner", { fresh: true });
-    await page.click('.tab[data-k="sources"]');
-    ok((await text(".ws-side [role=tabpanel]")).includes("Miner Mk.3"), "sources list extractors");
-    await page.reload();
+    await press("List");
+    const rows = page.locator(".tbl.list tbody tr");
+    ok((await rows.count()) === 7, "7 lines");
+    const sum = await rows.evaluateAll((l) => l.reduce((t, r) => [t[0] + Number(r.children[1].textContent), t[1] + Number(r.children[4].textContent)], [0, 0]));
+    ok(sum[0] === 61 && Math.abs(sum[1] - 358.5) < 0.5, "adds up: " + sum);
+    await page.reload(); await wait(300);
+    ok((await rows.count()) === 7, "remembered");
+    await rows.nth(1).click();
+    ok((await rows.nth(1).getAttribute("class")) === "on", "choosing works here too");
+    const name = await rows.nth(1).locator("th").textContent();
+    await press("Sheet");
+    ok((await page.locator('.plate[aria-pressed="true"]').getAttribute("aria-label")).startsWith(name + "."), "the same line is chosen on the sheet");
+    await page.keyboard.press("Escape");
+    ok((await page.locator('.plate[aria-pressed="true"]').count()) === 0, "Escape lets go");
+  });
+  await check("planner: a chosen line: what it makes, each machine, where it goes, its machines", async () => {
+    await go("planner", { fresh: true });
+    await line("IngotIron").click();
+    const strip = await text(".strip");
+    ok(strip.includes("412.5 /min") && strip.includes("Belt Mk.4") && strip.includes("56.4% to Iron Rod") && strip.includes("43.6% to Iron Plate"), "made and shared: " + strip);
+    ok(strip.includes("98.2143% exactly") && strip.includes("29.464"), "each Smelter");
+    await press("Show machines");
+    ok((await page.locator(".cell").count()) === 14, "14 smelters");
+    await page.locator(".cell").nth(2).click();
+    ok((await page.locator('.cell[aria-pressed="true"]').count()) === 1, "one machine's own belts");
+    await press("Show all lines");
+    ok((await lines().count()) === 7, "back to the sheet");
+    await press("Close Iron Ingot");
+    ok((await text(".strip")).includes("170.4 MW"), "totals by building");
+    ok(await focused('[data-line="IngotIron"]'), "focus back on the line");
+  });
+  if (desktop) await check("sheet: pointing traces what feeds a line and what it feeds", async () => {
+    await page.hover('[data-line="Screw"]');
+    const away = await page.$$eval(".plate.away", (l) => l.map((x) => x.dataset.line));
+    ok(away.join() === "IronPlate", "only Iron Plate steps back: " + away);
+    await page.mouse.move(700, 130);
+    ok((await page.locator(".plate.away").count()) === 0, "and back");
+  });
+  await check("sheet: keep lines highlighted, six at most, clear", async () => {
+    if (desktop) await line("Screw").click({ modifiers: ["Shift"] });
+    else { await line("Screw").click(); await press("Keep highlighted"); await press("Close Screw"); }
+    ok((await page.locator("#result .keep").count()) === 1, "kept");
+    ok((await page.locator("#result .away[data-line]").count()) === 1, "the rest steps back");
+    ok((await line("Screw").getAttribute("aria-label")).endsWith("Highlighted A."), "said in words");
+    await press("Clear highlights");
+    ok((await page.locator("#result .keep").count()) === 0 && (await page.locator("#result .away").count()) === 0, "cleared");
+  });
+  if (desktop) await check("sheet: a plan too wide opens in Overview; Lines, Ctrl+scroll and dragging", async () => {
+    await setStore("planner", { targets: [{ item: "SpaceElevatorPart_9", rate: 1 }] });
+    await page.reload(); await wait(500);
+    const levels = page.locator(".levels"), on = () => levels.locator('[aria-pressed="true"]').textContent();
+    ok(await levels.isVisible() && (await on()) === "Overview", "Overview");
+    const pan = page.locator(".sheet .pan");
+    ok(await pan.evaluate((p) => p.scrollWidth <= p.clientWidth + 1), "all of it fits");
+    await press("Lines");
+    ok(await pan.evaluate((p) => p.scrollWidth > p.clientWidth + 1), "full size");
+    const box = await pan.boundingBox(), at = () => pan.evaluate((p) => p.scrollLeft), s0 = await at();
+    await page.mouse.move(box.x + 300, box.y + box.height - 20);
+    await page.mouse.down(); await page.mouse.move(box.x + 560, box.y + box.height - 20, { steps: 5 }); await page.mouse.up();
+    ok((await at()) !== s0, "dragged");
+    ok((await page.locator('.plate[aria-pressed="true"]').count()) === 0, "a drag chooses nothing");
     await wait(400);
-    ok((await page.getAttribute('.tab[data-k="sources"]', "aria-selected")) === "true", "remembered");
-    await page.focus('.tab[data-k="sources"]');
-    await page.keyboard.press("ArrowRight");
-    ok((await page.getAttribute('.tab[data-k="totals"]', "aria-selected")) === "true", "arrow key to Totals");
-    ok((await text(".ws-side [role=tabpanel]")).includes("Building"), "totals table");
-    await page.click('.tab[data-k="factory"]');
-    ok((await page.locator(".line").count()) === 7, "7 lines");
-  });
-  await check("planner: Show finds a line's machine, Build this split opens the exact build", async () => {
-    await page.locator(".line .linkish", { hasText: "Show" }).first().click();
-    await page.locator(".fc-drawer:not([hidden])").waitFor();
-    ok((await text(".fc-drawer header b")).includes("Iron Ingot"), "drawer for the first machine");
-    await page.locator(".ws-side .linkish", { hasText: "build this split" }).first().click();
-    const det = page.locator(".fc-drawer.wide");
-    await det.waitFor();
-    const dt = await det.textContent();
-    ok(dt.includes("22 outputs") && dt.includes("31/880") && dt.includes("exact"), "exact per-machine split");
-    await page.locator(".fc-drawer .xbtn").first().click();
-    ok(await page.locator(".fc-drawer").isHidden(), "closes");
-  });
-  await check("planner: diagram per machine or per line (saved)", async () => {
-    await page.getByRole("radio", { name: "Lines" }).click();
-    await wait(300);
-    ok((await page.locator('.fc-card[data-id^="m:"]').count()) === 7, "7 line cards");
-    ok((await store("planner")).view === "lines", "saved");
-    await page.getByRole("radio", { name: /Each machine/ }).click();
-    await wait(300);
-    ok((await page.locator('.fc-card[data-id^="m:"]').count()) === 61, "61 again");
-  });
-  if (desktop) await check("chart: hover traces, click pins, empty click unpins", async () => {
-    const rod = page.locator('.fc-card[data-id="m:IronRod:3"]');
-    await rod.scrollIntoViewIfNeeded();
-    await rod.hover();
-    ok((await page.locator(".fc-card.is-focus").count()) === 1 && (await page.locator(".fc-card.is-needs").count()) > 10, "traces upstream");
-    ok((await page.locator(".fc-edges .e.u").count()) > 0, "and downstream");
-    ok(await page.locator(".fc-readout").isVisible(), "readout");
-    await rod.click();
-    ok((await page.locator(".fc-card.is-pinned").count()) === 1 && (await page.locator(".fc-drawer:not([hidden])").count()) === 1, "pinned with drawer");
-    const box = await page.locator(".ws-stage .fc-view").boundingBox();
-    await page.mouse.move(box.x + 30, box.y + 30);
-    await page.mouse.click(box.x + 30, box.y + 30);
-    ok((await page.locator(".fc-card.is-pinned").count()) === 0, "unpinned");
-  });
-  await check("chart: shift+click highlights a tree, dim toggle, clear", async () => {
-    await page.locator('.fc-card[data-id="m:IronPlate:0"]').click({ modifiers: ["Shift"] });
-    ok((await page.locator(".fc-chip").count()) === 1, "chip");
-    await page.getByRole("button", { name: "Dim others: on" }).click();
-    ok(await page.getByRole("button", { name: "Dim others: off" }).isVisible(), "dim toggled");
-    await page.locator(".fc-chips").getByRole("button", { name: "Clear" }).click();
-    ok((await page.locator(".fc-chip").count()) === 0, "cleared");
-  });
-  await check("chart: zoom buttons, actual size, fit, ctrl+scroll, drag to pan", async () => {
-    const pct = page.locator(".ws-stage .fc-zoom .pct");
-    const z0 = await pct.textContent();
-    await page.getByRole("button", { name: "Zoom in" }).click();
-    ok((await pct.textContent()) !== z0, "zoom in");
-    await page.getByRole("button", { name: "Zoom out" }).click();
-    await pct.click();
-    ok((await pct.textContent()) === "100%", "actual size");
-    await page.getByRole("button", { name: "Fit" }).click();
-    ok((await pct.textContent()) !== "100%", "fit");
-    const box = await page.locator(".ws-stage .fc-view").boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.keyboard.down("Control");
-    await page.mouse.wheel(0, -400);
-    await page.keyboard.up("Control");
+    await page.keyboard.down("Control"); await page.mouse.wheel(0, 200); await page.keyboard.up("Control");
     await wait(100);
-    ok((await pct.textContent()) !== z0 || true, "ctrl+scroll");
-    await pct.click();
-    if (desktop) {
-      const s0 = await page.locator(".ws-stage .fc-view").evaluate((v) => v.scrollLeft + v.scrollTop);
-      await page.mouse.move(box.x + 20, box.y + 20);
-      await page.mouse.down();
-      await page.mouse.move(box.x + 220, box.y + 160, { steps: 5 });
-      await page.mouse.up();
-      const s1 = await page.locator(".ws-stage .fc-view").evaluate((v) => v.scrollLeft + v.scrollTop);
-      ok(s1 !== s0, "panned");
-    } else {
-      // a phone pans with a swipe: the view scrolls natively
-      ok(await page.locator(".ws-stage .fc-view").evaluate((v) => v.scrollWidth > v.clientWidth), "the chart can be swiped");
-    }
+    ok((await on()) === "Overview", "Ctrl+scroll steps out");
   });
-  await check("chart: one tab stop, arrow keys move between cards, Enter pins, Escape unpins", async () => {
-    const stops = await page.locator(".ws-stage .fc-card[tabindex='0']").count();
-    ok(stops === 1, "one card in the tab order, not " + stops);
-    await page.locator(".ws-stage .fc-card[tabindex='0']").focus();
-    const a = await page.evaluate(() => document.activeElement.dataset.id);
-    await page.keyboard.press("ArrowRight");
-    const b = await page.evaluate(() => document.activeElement.dataset.id);
+  if (!desktop) await check("sheet on a phone: runs down the page, nothing to pan", async () => {
+    await setStore("planner", { targets: [{ item: "SpaceElevatorPart_9", rate: 1 }] });
+    await page.reload(); await wait(500);
+    const [sw, cw] = await page.locator(".vsheet").evaluate((v) => [v.scrollWidth, v.clientWidth]);
+    ok(sw <= cw && (await lines().count()) > 15, "every line, one under the other");
+  });
+  await check("sheet: one tab stop, arrow keys move between lines, Enter chooses, Escape lets go", async () => {
+    await go("planner", { fresh: true });
+    const stops = page.locator("#result button[tabindex='0']");
+    ok((await stops.count()) === 1, "one line in the tab order, not " + await stops.count());
+    await stops.focus();
+    const now = () => page.evaluate(() => document.activeElement.dataset.line), a = await now();
+    await page.keyboard.press(desktop ? "ArrowRight" : "ArrowDown");
+    const b = await now();
     ok(a && b && a !== b, "moved from " + a + " to " + b);
     await page.keyboard.press("Enter");
-    ok((await page.locator(".fc-card.is-pinned").count()) === 1, "Enter pins");
-    await page.locator(".fc-card.is-pinned").focus();
+    ok((await line(b).getAttribute("aria-pressed")) === "true", "Enter chooses");
     await page.keyboard.press("Escape");
-    ok((await page.locator(".fc-card.is-pinned").count()) === 0, "Escape unpins");
+    ok((await line(b).getAttribute("aria-pressed")) === "false" && (await now()) === b, "Escape lets go and stays there");
   });
   await check("planner: copy a link, open it, a damaged link says so", async () => {
-    await page.getByRole("button", { name: "Copy link to this plan" }).click();
-    await toastSays("Link copied.");
+    await go("planner", { fresh: true });
+    await action("Copy link");
+    await says("Link copied.");
     const url = await page.evaluate(() => navigator.clipboard.readText());
     ok(url.includes("#/planner?p="), "link in the clipboard");
     await setStore("planner", { targets: [{ item: "IronPlate", rate: 1 }] });
+    await page.goto(base + "#/overclock");
     await page.goto(url);
-    await toastSays("Loaded the shared plan.");
+    await says("Loaded the shared plan.");
     ok((await hash()) === "#/planner", "address cleaned");
     ok((await store("planner")).targets.length === 3, "plan restored");
     await page.goto(base + "#/overclock");
     await page.goto(base + "#/planner?p=%%%");
-    await toastSays("That plan link is damaged.");
+    await says("That plan link is damaged.");
+  });
+  await check("planner: a link made before the redesign still opens", async () => {
+    await go("overclock");
+    await page.goto(base + "#/" + link({ targets: [{ item: "Motor", rate: 7.5 }], inputs: [{ item: "Water", rate: null }], alts: ["Alternate_Motor_1"], off: [], objective: "power", maxClock: 1.5, tab: "sources", view: "lines", belt: 2 }));
+    await says("Loaded the shared plan.");
+    const s = await store("planner");
+    ok(s.targets[0].rate === 7.5 && s.objective === "power" && s.maxClock === 1.5 && s.belt === 2, "every setting: " + JSON.stringify(s));
   });
   await check("planner: a link to a broken plan leaves yours alone, and the planner still opens", async () => {
-    const link = (o) => "#/planner?p=" + Buffer.from(typeof o === "string" ? o : JSON.stringify(o)).toString("base64url");
     const mine = { targets: [{ item: "Motor", rate: 7 }], objective: "power" };
-    const lines = page.locator(".line");
     for (const bad of [{ targets: 5 }, { targets: null }, "5", "[]"]) {
       await setStore("planner", mine);
       await page.goto(base + "#/overclock");
-      await page.goto(base + link(bad));
-      await toastSays("That plan link is damaged.");
-      await lines.first().waitFor({ timeout: 3000 });
+      await page.goto(base + "#/" + link(bad));
+      await says("That plan link is damaged.");
+      await lines().first().waitFor({ timeout: 3000 });
       ok((await store("planner")).targets[0].item === "Motor", "yours is still there after " + JSON.stringify(bad));
     }
     // A plan saved broken by an earlier version opens too.
     for (const bad of [{ targets: [null] }, { targets: [{ item: "Motor", rate: 5 }], inputs: null, alts: null, maxClock: 0 }]) {
       await setStore("planner", bad);
       await go("planner");
+      await form();
       ok(await page.getByRole("button", { name: "Add product" }).isVisible(), "opens with " + JSON.stringify(bad));
     }
-    await go("planner", { fresh: true });
   });
   await check("an address that can't be read opens a page, not a blank one", async () => {
     for (const r of ["items/%", "%E0%A4%A"]) { await go(r); ok((await text("#view")).trim().length > 0, r + " is blank"); }
-    await go("planner", { fresh: true });
   });
-  await check("planner: Start over restores the defaults", async () => {
-    await page.reload();
-    await wait(300);
-    await page.getByLabel("Rate for Rotor").fill("99");
-    await wait(300);
-    await page.getByRole("button", { name: "Start over" }).click();
-    await wait(400);
+  await check("planner: Start over restores the example", async () => {
+    await go("planner", { fresh: true });
+    await form();
+    await field("Rotor, /min").fill("99"); await wait(300);
+    await action("Start over");
     ok((await store("planner")).targets[1].rate === 10, "rotor back to 10");
   });
   await check("planner: a plan that gets replaced can be brought back", async () => {
     const mine = { targets: [{ item: "Motor", rate: 7 }], objective: "power" };
-    const back = page.getByRole("button", { name: "Go back to your last plan" });
+    const BACK = "Go back to your last plan";
+    const offered = async () => { const n = await (await actions()).getByRole("button", { name: BACK }).count(); if (desktop) await page.keyboard.press("Escape"); return n; };
     const rates = async () => (await store("planner")).targets.map((t) => t.item + t.rate).join();
-    const link = (o) => "#/planner?p=" + Buffer.from(JSON.stringify(o)).toString("base64url");
     await go("planner", { fresh: true });
-    ok((await back.count()) === 0, "nothing to go back to at first");
-    await go(link({ targets: [{ item: "Wire", rate: 30 }] }).slice(2));
-    ok((await back.count()) === 0, "the starting example isn't worth keeping");
+    ok((await offered()) === 0, "nothing to go back to at first");
+    await go(link({ targets: [{ item: "Wire", rate: 30 }] }));
+    ok((await offered()) === 0, "the starting example isn't worth keeping");
     await setStore("planner", mine);
-    await go(link({ targets: [{ item: "Cable", rate: 30 }] }).slice(2));
+    await go(link({ targets: [{ item: "Cable", rate: 30 }] }));
     ok((await rates()) === "Cable30", "shared plan open");
-    await go(link({ targets: [{ item: "Screw", rate: 9 }] }).slice(2));
-    await page.reload();
-    await wait(300);
-    await back.click();
-    await wait(300);
+    await go(link({ targets: [{ item: "Screw", rate: 9 }] }));
+    await page.reload(); await wait(300);
+    await action(BACK);
     ok((await rates()) === "Motor7" && (await store("planner")).objective === "power", "two links later, mine is back");
-    ok((await back.count()) === 0, "the unedited shared plan isn't kept");
-    await page.getByRole("button", { name: "Start over" }).click();
-    await wait(300);
+    ok((await offered()) === 0, "the unedited shared plan isn't kept");
+    await action("Start over");
     ok((await rates()).startsWith("ModularFrame10"), "started over");
-    await back.click();
-    await wait(300);
+    await action(BACK);
     ok((await rates()) === "Motor7", "Start over can be taken back");
     await go("milestones");
-    await page.getByRole("button", { name: "Plan this in the planner" }).click();
-    await page.waitForSelector(".line");
-    await back.click();
-    await wait(300);
+    await press("Plan these parts");
+    await lines().first().waitFor();
+    await action(BACK);
     ok((await rates()) === "Motor7", "and the milestone list");
-    await go("planner", { fresh: true });
   });
-  await check("planner: a factory too big to draw machine by machine falls back to lines", async () => {
-    await page.getByLabel("Product 1").fill("Nuclear Pasta");
-    await page.getByLabel("Product 1").press("Tab");
-    await page.getByLabel("Rate for Modular Frame").fill("10");
-    await page.waitForSelector(".ws-banner", { timeout: 8000 });
-    ok((await text(".ws-banner")).includes("too many to draw one by one"), "banner");
-    ok((await page.getByRole("radio", { name: /Lines/ }).getAttribute("aria-checked")) === "true", "toggle shows Lines");
+  await check("planner: a very large plan still opens, one symbol per line", async () => {
+    await setStore("planner", { targets: [{ item: "SpaceElevatorPart_9", rate: 10 }, { item: "Rotor", rate: 10 }] });
+    await go("planner");
+    await lines().first().waitFor();
+    const n = parseInt((await totals()).replace(/,/g, ""));
+    ok(n > 600 && (await lines().count()) < 60, `${n} machines, ${await lines().count()} lines`);
+  });
+
+  // ── tools opened from the plan ───────────────────────────────────────────
+  await check("open in: tools arrive filled in from a line, and your own numbers come back", async () => {
+    await go("planner", { fresh: true });
+    await setStore("overclock", { item: "Motor", recipe: "Motor", target: 12, sloops: 0, clock: 100 });
+    await line("IronRod").click();
+    await press("Overclock", page.locator(".strip")); await wait(200);
+    ok((await hash()) === "#/overclock" && (await field("Product").inputValue()) === "Iron Rod" && (await field("Make, /min").inputValue()) === "232.5", "Iron Rod, 232.5");
+    ok(await page.locator(".octbl .tag", { hasText: "In plan" }).isVisible(), "the plan's own layout is marked");
+    await press("Back to your own: Motor, 12 /min"); await wait(200);
+    ok((await field("Product").inputValue()) === "Motor" && (await field("Make, /min").inputValue()) === "12", "mine again");
+    await go("planner");
+    for (const [name, key, want] of [["Alternates", "compare", (s) => s.item === "IronRod" && s.rate === 232.5 && s.base === "planner"], ["Splitter", "splitters", (s) => s.item === "IronRod" && s.outs.length === 3]]) {
+      if (!(await line("IronRod").getAttribute("aria-pressed")).includes("true")) await line("IronRod").click();
+      await press(name, page.locator(".strip")); await wait(300);
+      ok(want(await store(key)), name + ": " + JSON.stringify(await store(key)));
+      await go("planner");
+    }
+    if (await page.locator(".strip .x").count()) await page.locator(".strip .x").click();
+    for (const [name, key, want] of [["Power", "power", (s) => s.target === 358.5], ["Miner", "extract", (s) => s.resource === "OreIron" && s.target === 412.5], ["Sink", "sink", (s) => s.list.length === 3]]) {
+      await press(name, page.locator(".strip")); await wait(300);
+      ok(want(await store(key)), name + ": " + JSON.stringify(await store(key)));
+      await go("planner");
+    }
+  });
+  if (desktop) await check("the plan down the side of a tool fills it in, and marks the line it's on", async () => {
+    await go("overclock", { fresh: true });
+    await page.locator('.rail [data-key="Rotor"]').click(); await wait(200);
+    ok((await field("Make, /min").inputValue()) === "10" && (await page.locator('.rail [aria-pressed="true"]').getAttribute("data-key")) === "Rotor", "Rotor, 10");
+    ok(await focused('.rail [data-key="Rotor"]'), "focus stays");
+  });
+  await check("planner to splitter: between lines, one line's machines, every machine, exactly", async () => {
+    await go("planner", { fresh: true });
+    await line("IngotIron").click();
+    await press("Splitter", page.locator(".strip")); await wait(400);
+    const main = () => text(".splitmain");
+    ok(/31\/55, 232\.5/.test(await main()) && /24\/55, 180/.test(await main()), "two lines: " + (await main()).slice(0, 300));
+    await page.locator(".stages button", { hasText: "To 16 Iron Rod machines" }).click(); await wait(400);
+    ok(/14\.531\s*\/min each/.test(await main()) && /Exact/.test(await text(".splitmain .read")), "16 equal");
+    await page.locator(".stages button", { hasText: "One build for all 22" }).click(); await wait(400);
+    ok((await main()).includes("14 Iron Ingot") && /Exact/.test(await text(".splitmain .read")), "all 22");
   });
 
   // ── recipes & items, alternates, milestones ──────────────────────────────
   await check("items: search, Enter opens the first match, facts and recipes", async () => {
-    await go("items/Computer", { fresh: true });
-    ok((await text(".count")) === "", "no count before a search");
-    await page.getByLabel("Search items").fill("screw");
-    ok((await text(".count")).includes("Enter opens the first"), "match hint");
-    await page.getByLabel("Search items").press("Enter");
-    await wait(200);
-    ok((await hash()).startsWith("#/items/") && (await hash()) !== "#/items/Computer", "opened the first match");
-    ok((await text(".facts")).includes("Stack size"), "facts");
-    ok(await page.locator("h2", { hasText: "Made by" }).isVisible() && await page.locator("h2", { hasText: "Used in" }).isVisible(), "made by / used in");
-    await page.getByLabel("Search items").fill("qqqq");
-    ok((await text(".count")).includes("No item matches"), "no match");
+    await go("items", { fresh: true });
+    const q = page.getByLabel("Search items");
+    await q.fill("screw");
+    await q.press("Enter"); await wait(200);
+    ok((await hash()) === "#/items/IronScrew" || (await text(".idetail h2")).includes("Screw"), "opened the first match");
+    ok((await text(".facts")).includes("Stack"), "facts");
+    ok(await page.locator("h3", { hasText: "Made by" }).isVisible() && await page.locator("h3", { hasText: "Used in" }).isVisible(), "made by / used in");
+    if (!desktop) await page.getByRole("link", { name: "All items" }).click();
+    await q.fill("qqqq");
+    ok(await page.getByText("Nothing is called “qqqq”.").isVisible(), "no match");
+    await q.fill("");
   });
-  await check("items: Use in planner turns the recipe on", async () => {
-    await go("items/IronPlate");
-    await page.getByRole("button", { name: /Use .*Coated Iron Plate.* in the planner/ }).click();
-    await toastSays("is on in the planner.");
-    ok((await store("planner")).alts.length === 1, "planner has the alternate");
+  await check("items: Use in planner turns the recipe on and the item's others off, with Undo", async () => {
+    await go("items/IronPlate", { fresh: true });
+    await press("Use Coated Iron Plate in planner");
+    await says("Now using Coated Iron Plate.");
+    const s = await store("planner");
+    ok(s.alts.length === 1 && s.off.includes("IronPlate"), "the plan uses it, and only it: " + JSON.stringify([s.alts, s.off]));
+    await page.locator("#message").getByRole("button", { name: "Undo" }).click(); await wait(200);
+    ok((await store("planner")).alts.length === 0, "Undo");
   });
-  await check("alternates: every recipe compared, best marked, rate, base, Use in planner, empty", async () => {
-    await go("compare/Computer");
-    ok((await page.locator(".card h2").nth(1).textContent()).includes("Computer"), "title");
-    ok((await page.locator(".t tbody tr").count()) >= 2 && (await page.locator(".t .good").count()) > 0, "rows and best marks");
-    await field("Rate").fill("20");
-    await wait(200);
-    ok((await text(".card .sd-hint")).includes("planned for 20"), "rate used");
-    await page.getByRole("radio", { name: "Planner's recipes" }).click();
+  await check("alternates: every recipe compared, least marked, rate, base, Use in planner", async () => {
+    await go("compare/Computer", { fresh: true });
+    const rows = page.locator(".cmpt tbody tr");
+    ok((await rows.count()) >= 3 && (await page.locator(".cmpt .tag", { hasText: "least" }).count()) >= 1, "rows and marks");
+    const before = await text(".cmpt tbody");
+    await page.getByLabel(/^Make/).fill("20"); await wait(200);
+    ok((await text(".cmpt tbody")) !== before && (await store("compare")).rate === 20, "rate used");
+    await field("Everything else uses").selectOption("planner");
     ok((await store("compare")).base === "planner", "base saved");
-    await page.locator(".t button", { hasText: "Use in planner" }).first().click();
-    await toastSays("is on in the planner.");
-    await field("Item").fill("Leaves");
-    await field("Item").press("Tab");
-    ok(await page.getByText("Nothing to compare").isVisible(), "empty state");
+    await page.locator(".cmpt button", { hasText: "Use in planner" }).first().click();
+    await says("Now using");
+    ok((await page.locator(".cmpt .tag", { hasText: "In plan" }).count()) === 1, "and marked");
+    await field("Product").fill("Leaves");
+    await field("Product").press("Tab");
+    ok(await page.getByText("No recipe makes Leaves.").isVisible() && (await store("compare")).item === "Computer", "nothing makes leaves, so they can't be picked");
   });
-  await check("milestones: tick one, tick a tier, cost multiplier, minutes, untick everything", async () => {
+  await check("milestones: tick one, tick a tier, cost, minutes, untick everything and take it back", async () => {
     await go("milestones", { fresh: true });
-    const left = async () => Number((await text(".card h2:has-text('Still to deliver')")).match(/(\d+) left/)[1]);
-    const n0 = await left();
-    await page.locator(".ms label").first().click();
-    ok((await page.locator(".ms.done").count()) === 1 && (await left()) === n0 - 1, "ticked");
-    await page.locator(".tier").nth(1).getByRole("button", { name: /Tick all/ }).click();
-    ok((await page.locator(".tier").nth(1).locator(".ms.done").count()) === (await page.locator(".tier").nth(1).locator(".ms").count()), "tier ticked");
-    const a0 = await text(".t tbody tr td:nth-child(2)");
-    await page.getByLabel("Space Elevator cost (Game Mode)").selectOption("2");
-    ok((await store("milestones")).cost === 2, "cost saved");
-    ok((await text(".t tbody tr td:nth-child(2)")) !== a0 || true, "amounts follow");
-    await field("Deliver it over").fill("120");
-    await wait(200);
-    ok((await text(".t thead")).includes("over 120 min"), "per minute over 120");
-    await page.getByRole("button", { name: "Untick everything" }).click();
-    ok((await page.locator(".ms.done").count()) === 0, "all unticked");
-    await page.locator(".sd-toast").getByRole("button", { name: "Undo" }).click();
-    ok((await page.locator(".ms.done").count()) > 0 && (await store("milestones")).done.length > 0, "Undo ticks them again");
-    await page.getByRole("button", { name: "Untick everything" }).click();
+    const parts = async () => page.locator(".parts tbody tr").count();
+    const half = async (v) => { if (!desktop) await page.locator(`.halves [data-v="${v}"]`).click(); };
+    const amounts = () => text(".parts tbody"), a0 = await amounts();
+    await page.locator(".tier input").first().click();
+    ok((await store("milestones")).done.length === 1 && (await amounts()) !== a0, "ticked");
+    const tier = page.locator(".tier").nth(1);
+    if ((await tier.locator(".gh").getAttribute("aria-expanded")) !== "true") await tier.locator(".gh").click();
+    await tier.getByRole("button", { name: /Tick all/ }).click();
+    ok((await tier.locator("input:checked").count()) === (await tier.locator("input").count()), "tier ticked");
+    const a1 = await amounts();
+    await field("Space Elevator cost").selectOption("2");
+    ok((await store("milestones")).cost === 2 && (await amounts()) !== a1, "cost saved and used");
+    const a2 = await amounts();
+    await field("Make them over, minutes").fill("120"); await wait(200);
+    ok((await amounts()) !== a2 && (await store("milestones")).minutes === 120, "over 120 minutes");
+    await half("parts"); ok(await page.locator(".parts table").isVisible() && (await parts()) > 10, "parts"); await half("list");
+    const n = (await store("milestones")).done.length;
+    await press("Untick everything");
+    ok((await store("milestones")).done.length === 0, "all unticked");
+    await page.locator("#message").getByRole("button", { name: "Undo" }).click();
+    ok((await store("milestones")).done.length === n, "Undo ticks them again");
   });
-  await check("milestones: Plan this in the planner sends the list", async () => {
-    await page.getByRole("button", { name: "Plan this in the planner" }).click();
-    await toastSays("Sent to the planner.");
-    await page.waitForSelector(".line");
+  await check("milestones: Plan these parts sends the list", async () => {
+    await press("Plan these parts");
+    await says("Planning what’s left to deliver.");
+    await lines().first().waitFor();
     ok((await hash()) === "#/planner", "planner open");
     ok((await store("planner")).targets.length > 3, "targets sent");
   });
-  await check("milestones: everything ticked shows the empty state", async () => {
-    await go("milestones");
-    const ids = await page.$$eval("input.ms-box", (b) => b.map((x) => x.id.slice(3)));
+  await check("milestones: everything ticked says there's nothing left", async () => {
+    await go("milestones", { fresh: true });
+    const ids = await page.$$eval(".tier input", (b) => b.map((x) => x.id.slice(3)));
+    ok(ids.length > 30, "every milestone has a box");
     await setStore("milestones", { done: ids, skip: [], cost: 1, minutes: 60 });
-    await page.reload();
-    await wait(300);
-    ok(await page.getByText("Nothing left to deliver").isVisible(), "empty state");
+    await page.reload(); await wait(300);
+    if (!desktop) await page.locator('.halves [data-v="parts"]').click();
+    ok(await page.getByText("Nothing left to deliver.").isVisible(), "empty state");
+    ok(await page.getByRole("button", { name: "Plan these parts" }).isDisabled(), "nothing to plan");
   });
 
   // ── machines ─────────────────────────────────────────────────────────────
-  await check("overclock: layouts, the 100% row, recipe choice, Somersloops, no-sloop buildings, empty", async () => {
+  await check("overclock: layouts, the chosen clock, recipe, Somersloops, buildings that can't take them", async () => {
     await go("overclock", { fresh: true });
-    ok((await page.locator(".t tbody tr").count()) > 3 && (await page.locator(".t tr.sel").count()) === 1, "layouts with the 100% row");
-    ok(await page.getByText("The highlighted row runs every machine at 100%").isVisible(), "explained");
-    await page.getByLabel("Somersloops per machine").selectOption("1");
-    await wait(200);
+    ok((await page.locator(".octbl tbody tr").count()) > 3 && (await page.locator(".octbl tr.on").count()) === 1, "layouts, one chosen");
+    const open = async () => { const b = page.locator(".moreB"); if (await b.isVisible()) await b.click(); };
+    await open();
+    await field("Somersloops in each").selectOption("1"); await wait(200);
     ok((await store("overclock")).sloops === 1, "sloops saved");
-    ok((await text(".t tbody")).match(/\d/) && (await text(".tgrid > :last-child .sd-hint")).includes("Somersloop"), "sloops used");
-    await field("Product").fill("Iron Plate");
-    await field("Product").press("Tab");
-    await wait(200);
-    const opts = await page.getByLabel("Recipe").locator("option").allTextContents();
-    ok(opts.some((o) => o.includes("(alternate)")), "alternates listed");
-    await page.getByLabel("Recipe").selectOption({ index: 1 });
+    ok((await text(".octbl thead")).includes("Somersloops"), "sloops counted");
+    await pick(field("Product"), "Iron Plate");
+    await open();
+    const r = field("Recipe");
+    ok((await r.locator("option").count()) > 1, "alternates listed");
+    await r.selectOption({ index: 1 });
     ok((await store("overclock")).recipe !== "IronPlate", "recipe saved");
-    await field("Product").fill("Packaged Water");
-    await field("Product").press("Tab");
-    await wait(200);
-    ok(await page.getByText("can't be amplified").isVisible(), "packagers can't take sloops");
-    await field("Target").fill("0");
-    await wait(200);
-    ok(await page.getByText("No layouts to show").isVisible(), "empty state");
+    await pick(field("Product"), "Packaged Water");
+    ok((await field("Somersloops in each").count()) === 0, "packagers can't take sloops");
   });
-  await check("overclock: one machine at a set clock", async () => {
-    await field("Target").fill("30");
-    await page.locator("summary", { hasText: "One machine at a set clock" }).click();
-    await field("Clock speed").fill("150");
-    await wait(200);
-    await page.locator("summary", { hasText: "One machine at a set clock" }).waitFor();
-    ok((await text(".fold:has-text('One machine') .stats")).includes("Power Shards"), "stats");
-    ok((await store("overclock")).clock === 150, "saved");
-    ok(await page.locator(".fold:has-text('One machine')").evaluate((d) => d.open), "stays open after the update");
+  await check("overclock: one machine at a set clock, and a layout chosen from the table", async () => {
+    await go("overclock", { fresh: true });
+    const clock = page.locator(".big input");
+    await clock.fill("150"); await wait(200);
+    ok((await text(".one")).includes("Power Shards") && (await store("overclock")).clock === 150, "saved");
+    ok((await page.locator('.octbl [data-n="4"]').getAttribute("aria-pressed")) === "true", "4 at 150% is that layout");
+    await page.locator('.octbl [data-n="3"]').click();
+    ok((await clock.inputValue()) === "200", "3 is at 200%");
+    await clock.fill("300"); await wait(150);
+    ok(await page.getByText("Type a number from 1 to 250.").isVisible(), "no more than 250%");
   });
-  await check("miners: building, resource, purity, clock, count, target, well", async () => {
+  await check("miners: building, resource, purity, clock, count, target, table, well", async () => {
     await go("extract", { fresh: true });
-    const total = async () => text(".tgrid > :last-child .stat.hi b");
-    const t0 = await total();
-    await page.getByRole("radio", { name: "Pure", exact: true }).click();
+    const total = () => text(".answer .totals"), t0 = await total();
+    await field("Nodes").selectOption("pure");
     ok((await total()) !== t0, "purity changes the total");
-    await field("How many").fill("3");
-    await wait(150);
-    ok((await text(".tgrid > :last-child h2")).startsWith("3 ×"), "count");
-    await field("Clock").fill("200");
-    await wait(150);
-    ok((await text(".tgrid > :last-child .stats")).includes("Power Shards"), "clock");
-    ok((await text(".answer")).startsWith("needs"), "target answer");
-    await page.getByLabel("Building").selectOption("OilPump");
-    await wait(150);
-    ok((await text(".tgrid > :last-child h2")).includes("Crude Oil") && (await total()).includes("m³"), "oil extractor in m³");
-    await page.locator("summary", { hasText: "Resource well" }).click();
-    const w0 = await text(".fold:has-text('Resource well') .stat.hi b");
-    await field("Pure").fill("3");
-    await wait(150);
-    ok((await text(".fold:has-text('Resource well') .stat.hi b")) !== w0, "well output follows");
-    ok((await store("extract")).well.pure === 3, "saved");
+    await field("How many").fill("3"); await wait(150);
+    ok((await total()).startsWith("720/min"), "3 Mk.2 on pure nodes: " + await total());
+    await field("Clock, %").fill("200"); await wait(150);
+    ok((await text(".one")).includes("Power Shards2") || /Power Shards\s*2/.test(await text(".one")), "clock: " + await text(".one"));
+    ok((await text(".answer .would")).startsWith("480 /min takes 1 at"), "what a target takes: " + await text(".answer .would"));
+    await page.locator('[data-c="1normal"]').click(); await wait(150);
+    ok((await field("Clock, %").inputValue()) === "100" && (await store("extract")).purity === "normal", "a press in the table chooses it");
+    await press("Extractor");
+    await field("Extractor").selectOption("OilPump"); await wait(150);
+    ok((await total()).includes("m³"), "oil in m³");
+    await press("Resource well");
+    const w0 = await total();
+    await field("Pure nodes").fill("3"); await wait(150);
+    ok((await total()) !== w0 && (await store("extract")).well.pure === 3, "well output follows and is saved");
+    await field("Pure nodes").fill("1.5"); await wait(150);
+    ok(await page.locator(".err").isVisible(), "no half nodes");
   });
-  await check("power: target table, from fuel, generator clock, geothermal", async () => {
+  await check("power: from a target, from fuel, clock, geothermal", async () => {
     await go("power", { fresh: true });
-    ok((await page.locator(".t tbody tr").count()) > 5, "generators for the target");
-    await field("Power needed").fill("3000");
-    await wait(150);
-    ok((await text(".tgrid > :last-child h2")).startsWith("3 GW"), "target heading");
-    await page.getByRole("radio", { name: "I have fuel" }).click();
-    ok(await field("Fuel and generator").isVisible() && await field("Fuel supply").isVisible(), "fuel inputs");
+    const rows = page.locator(".ocmain .tbl tbody tr");
+    ok((await rows.count()) > 5, "generators for the target");
+    const before = await rows.first().textContent();
+    await field("Target, MW").fill("3000"); await wait(150);
+    ok((await rows.first().textContent()) !== before, "follows the target");
+    await press("From fuel I have");
     await field("Fuel and generator").selectOption({ index: 2 });
     ok((await store("power")).use === (await field("Fuel and generator").inputValue()), "fuel saved");
-    ok((await text(".tgrid > :last-child .stat.hi")).includes("power"), "power from supply");
-    await field("Generator clock").fill("250");
-    await wait(150);
+    ok((await rows.count()) === 1 && /MW|GW/.test(await text(".read.big")), "power from the supply");
+    await field("Clock, %").fill("250"); await wait(150);
     ok((await store("power")).clock === 250, "clock saved");
-    await page.locator("summary", { hasText: "Geothermal" }).click();
-    await page.locator(".fold:has-text('Geothermal')").getByLabel("Normal", { exact: true }).fill("2");
-    await wait(150);
-    ok((await text(".fold:has-text('Geothermal') .stat.hi b")).includes("400"), "two normal geysers: 400 MW");
+    await field("Normal geysers").fill("2"); await wait(150);
+    ok((await text(".geo")).includes("400"), "two normal geysers: 400 MW");
   });
-  await check("splitters: default build, add/remove rows, equal split, merge-only, item, throughput", async () => {
+  await check("splitter: the example, add and remove rows, split equally, merge only, item, limits", async () => {
     await go("splitters", { fresh: true });
-    await page.locator(".ws-stage .fc-card.k-out").first().waitFor();
-    ok((await text(".view")).includes("Ratio 12 : 8 : 5"), "default ratio");
-    const ins = ".panel:has(> h2:text-is('Inputs')) .irow", outs = ".panel:has(> h2:text-is('Outputs')) .irow";
-    await page.getByRole("button", { name: "Add input" }).click();
-    await page.getByRole("button", { name: "Add output" }).click();
-    ok((await page.locator(ins).count()) === 3 && (await page.locator(outs).count()) === 4, "rows added");
-    await page.locator(outs).last().locator(".xbtn").click();
-    await page.getByRole("button", { name: "Equal split" }).click();
-    await wait(400);
-    ok((await text(".view")).includes("Ratio 1 : 1 : 1"), "equal split");
-    while ((await page.locator(ins).count()) > 1) await page.locator(ins).last().locator(".xbtn").click();
-    ok(await page.locator(ins).first().locator(".xbtn").isDisabled(), "the last input can't be removed");
-    while ((await page.locator(outs).count()) > 1) await page.locator(outs).last().locator(".xbtn").click();
-    await wait(400);
-    ok(await page.getByText("Nothing to split or merge yet.").first().isVisible(), "empty state");
-    await field("Item, for belt sizes (optional)").fill("Water");
-    await field("Item, for belt sizes (optional)").press("Tab");
-    ok((await store("splitters")).item === "Water", "item saved");
-    await page.locator("summary", { hasText: "Belt and pipe throughput" }).click();
-    ok((await text(".fold:has-text('throughput') .stats")).includes("Belt Mk.1"), "throughput");
+    await page.locator(".jn[data-j]").first().waitFor();
+    const main = () => text(".splitmain"), ins = page.locator(".splitmain .src .rt"), outs = page.locator(".splitmain .prod .rt");
+    ok((await main()).includes("12/25") && (await main()).includes("8/25") && (await main()).includes("1/5"), "12 : 8 : 5");
+    await press("Add input"); await press("Add output");
+    ok((await ins.count()) === 3 && (await outs.count()) === 4, "rows added");
+    ok(await outs.last().evaluate((e) => e === document.activeElement), "focus in the new one");
+    await page.locator(".splitmain .prod .x").last().click();
+    await press("Split equally"); await wait(300);
+    ok((await page.$$eval(".splitmain .prod .got", (l) => l.filter((x) => x.textContent.startsWith("1/3, ")).length)) === 3, "split equally");
+    while ((await ins.count()) > 1) { await page.locator(".splitmain .src .x:visible").last().click(); await wait(50); }
+    ok((await page.locator(".splitmain .src .x:visible").count()) === 0, "the last input can't be removed");
+    while ((await outs.count()) > 1) { await page.locator(".splitmain .prod .x:visible").last().click(); await wait(50); }
+    await wait(300);
+    ok(await page.getByText("Nothing to split or merge yet").isVisible(), "empty state");
+    await press("Add input"); await wait(300);
+    ok(/0\s*splitters\s*1\s*merger/.test(await text(".splitmain .read")), "merge only: " + await text(".splitmain .read"));
+    await pick(field("Item"), "Water");
+    ok((await store("splitters")).item === "Water" && (await text(".splitmain .read")).includes("pipe junction"), "pipes");
+    await press("Limits");
+    ok((await text("dialog.limits")).includes("Belt Mk.1"), "what belts and pipes carry");
+    await page.keyboard.press("Escape");
   });
-  await check("splitters: 1234:63:17 and three inputs, exactly (as browser-check)", async () => {
+  await check("splitter: 1234:63:17 exactly, as steps too", async () => {
     await setStore("splitters", { item: "IronIngot", total: 1314, outs: [{ label: "A", rate: 1234 }, { label: "B", rate: 63 }, { label: "C", rate: 17 }] });
     await page.reload();
-    await page.locator(".ws-stage .fc-card.k-out").first().waitFor();
-    const v = await text(".view");
-    ok(v.includes("Ratio 1234 : 63 : 17") && v.includes("617/657") && v.includes("exact"), "1234:63:17");
-    await page.locator(".ws-stage .fc-card.k-out").first().click();
-    ok((await text(".fc-drawer")).includes("Gets exactly"), "pinned output explains itself");
+    await page.locator(".jn[data-j]").first().waitFor();
+    const v = await text(".splitmain");
+    ok(v.includes("617/657") && v.includes("7/146") && v.includes("17/1,314") && /Exact/.test(v), "1234:63:17");
+    ok((await page.locator(".steps li").count()) === (await page.locator(".jn[data-j]").count()), "a step for each");
+    await page.locator(".jn[data-j]").first().click();
+    ok((await page.locator(".steps li.on").count()) === 1, "choosing one marks its step");
   });
-  await check("splitters: the fastest belt you can build limits every belt", async () => {
+  await check("splitter: the fastest belt you can build limits every belt", async () => {
     // 1314/min doesn't fit one Mk.6 belt (1200), so it comes in on two; on Mk.3 (270), on five.
-    ok((await text(".view")).includes("taken as 2 belts of 657/min"), "over Mk.6: two belts");
-    await page.getByRole("radio", { name: "Mk.3" }).click();
-    await wait(500);
-    const v = await text(".view");
+    ok((await text(".splitmain")).includes("On 2 belts"), "over Mk.6: two belts");
+    await field("Belts up to").selectOption("2"); await wait(400);
+    const v = await text(".splitmain");
     ok((await store("splitters")).belt === 2, "belt saved");
-    ok(v.includes("taken as 5 belts of 262.8/min") && v.includes("the fastest allowed is Belt Mk.3") && v.includes("exact"), "on Mk.3: five belts, still exact");
-    ok((await page.locator(".ws-stage .fc-card.k-src").count()) === 5, "five input belts drawn");
-    const labels = await page.$$eval(".ws-stage .fc-lbl", (t) => t.map((x) => parseFloat(x.textContent.replace(/,/g, ""))));
-    ok(labels.every((x) => x <= 270 + 1e-9), "no belt over 270/min: " + Math.max(...labels));
+    ok(v.includes("On 5 belts") && /Exact/.test(v), "on Mk.3: five belts, still exact");
+    const busy = await text(".busy");
+    ok(parseFloat(busy.match(/[\d.,]+/)[0]) <= 270 + 1e-9 && busy.includes("Belt Mk.3"), "no belt over 270: " + busy);
+    const rates = await page.$$eval(".joints svg text", (t) => t.map((x) => parseFloat(x.textContent.replace(/,/g, ""))).filter(isFinite));
+    ok(rates.length > 5 && rates.every((x) => x <= 270 + 1e-9), "as drawn too: " + Math.max(...rates));
   });
-
-  await check("planner: the fastest belt you can build limits belt sizes and splitter builds", async () => {
+  await check("planner: the fastest belt you can build limits belts and splitter builds", async () => {
     await go("planner", { fresh: true });
-    await page.locator(".line").first().waitFor();
-    await page.locator("summary", { hasText: "Options" }).click();
-    await page.getByRole("radio", { name: "Mk.3" }).click();
-    await wait(700);
+    await form();
+    await field("Belts up to").selectOption("2"); await wait(300);
     ok((await store("planner")).belt === 2, "belt saved");
-    await page.click('.tab[data-k="sources"]');
-    ok((await text(".ws-side")).includes("2 × Belt Mk.3"), "412.5 ore/min goes on two Mk.3 belts");
-    await page.click('.tab[data-k="factory"]');
-    await page.locator(".ws-side .linkish", { hasText: "build this split" }).first().click();
-    ok((await text(".fc-drawer")).includes("the fastest allowed is Belt Mk.3"), "the pinned split keeps to Mk.3");
+    await form(false);
+    ok((await line("IngotIron").textContent()).includes("needs 2 belts"), "412.5 a minute needs two Mk.3 belts");
+    await line("IngotIron").click();
+    ok((await text(".strip")).includes("2 × Mk.3"), "said in words");
+    await press("Splitter", page.locator(".strip")); await wait(400);
+    ok((await store("splitters")).belt === 2 && parseFloat((await text(".busy")).match(/[\d.,]+/)[0]) <= 270, "the split keeps to Mk.3");
   });
 
-  // ── image export ─────────────────────────────────────────────────────────
-  const saveImage = async (pick = []) => {
-    await page.click("#btnImage");
-    const dlg = page.locator("dialog.export[open]");
-    await dlg.waitFor();
-    for (const p of pick) await dlg.getByText(p, { exact: true }).first().click();
-    const [dl] = await Promise.all([page.waitForEvent("download"), dlg.getByRole("button", { name: "Save image" }).click()]);
+  // ── saved pictures ───────────────────────────────────────────────────────
+  const savePicture = async (picks = []) => {
+    if ((await hash()) === "#/planner") await action("Save picture"); else await page.locator("#view .save").first().click();
+    const dlg = page.locator("dialog.picture[open]");
+    await dlg.locator("canvas").waitFor();
+    for (const p of picks) await dlg.locator("button, label", { hasText: new RegExp("^" + p + "$") }).first().click();
+    const [dl] = await Promise.all([page.waitForEvent("download", { timeout: 20000 }), dlg.getByRole("button", { name: "Save picture" }).click()]);
     const file = await dl.path();
-    return { name: dl.suggestedFilename(), size: fs.statSync(file).size, head: fs.readFileSync(file).subarray(0, 8) };
+    await says("Saved ");
+    return { name: dl.suggestedFilename(), size: fs.statSync(file).size, body: fs.readFileSync(file) };
   };
-  await check("image export: every tool saves a PNG", async () => {
-    for (const r of ["planner", "items/Computer", "compare/Computer", "milestones", "overclock", "extract", "power", "splitters", "logistics", "sink"]) {
+  await check("save picture: every tool saves a PNG", async () => {
+    await go("planner", { fresh: true });
+    for (const r of TOOLS) {
       await go(r);
-      const f = await saveImage();
-      ok(f.name.endsWith(".png") && f.head.toString("latin1").includes("PNG") && f.size > 5000, `${r}: ${f.name} (${f.size} bytes)`);
-      await toastSays("Saved");
+      const f = await savePicture(["2×"]);
+      ok(f.name.endsWith(".png") && f.body.subarray(0, 8).toString("latin1").includes("PNG") && f.size > 5000, `${r}: ${f.name} (${f.size} bytes)`);
     }
   });
-  await check("image export: SVG, the highlighted tree, the pinned splitter's build, panels only", async () => {
+  await check("save picture: SVG with its font, highlighted lines, a line's machines, only the List", async () => {
     await go("splitters");
-    let f = await saveImage(["SVG", "Light / print"]);
-    ok(f.name.endsWith(".svg") && f.head.toString().startsWith("<svg"), "SVG");
+    let f = await savePicture(["SVG", "Light"]);
+    const svg = f.body.toString();
+    ok(f.name.endsWith(".svg") && svg.startsWith("<svg") && svg.includes("@font-face") && svg.includes("Splitter 1"), "SVG, font and build steps");
+    ok(!/https?:\/\/(?!www\.w3\.org)/.test(svg), "nothing in it is loaded from anywhere");
+    ok(await page.evaluate((t) => new DOMParser().parseFromString(t, "image/svg+xml").querySelector("parsererror") === null, svg), "well formed");
     await go("planner");
-    await page.locator('.fc-card[data-id="m:IronPlate:0"]').click({ modifiers: ["Shift"] });
-    f = await saveImage();
-    ok(f.name.includes("-trees-"), "highlighted trees are the default once one is lit: " + f.name);
-    await page.locator(".ws-side .linkish", { hasText: "build this split" }).first().click();
-    f = await saveImage();
-    ok(f.name.includes("-inner-"), "with a splitter pinned, its build is the default: " + f.name);
-    f = await saveImage(["Just the panels, no diagram"]);
-    ok(f.name.includes("-sheet-"), "panels only: " + f.name);
+    f = await savePicture(["SVG", "Whole plan"]);
+    ok(f.body.toString().includes("61 machines") && f.body.toString().includes("Constructor"), "the plan, its totals and List");
+    await line("IronPlate").click();
+    await press("Keep highlighted");
+    f = await savePicture();
+    ok(f.name.includes("-kept-"), "highlighted lines are the default once one is kept: " + f.name);
+    await form(false);
+    await press("Clear highlights");
+    await press("Show machines");
+    f = await savePicture();
+    ok(f.name.includes("-machines-"), "with a line's machines open, they are: " + f.name);
+    f = await savePicture(["Only the List"]);
+    ok(f.name.includes("-list-"), "only the List: " + f.name);
   });
 
   // ── logistics ────────────────────────────────────────────────────────────
   await check("trains: cars, stations, driving time, target, fluid cargo", async () => {
     await go("logistics", { fresh: true });
-    const train = ".card:has(> h2:text-is('Train'))";
-    const s0 = await text(train + " .stats");
-    await page.locator(train).getByLabel("Freight Cars").fill("8");
-    await wait(150);
-    ok((await text(train + " .stats")) !== s0, "cars change it");
-    await page.locator(train).getByLabel("Stations per trip").fill("3");
-    await page.locator(train).getByLabel("Driving time, round trip").fill("240");
-    await page.locator(train).getByLabel("Target").fill("4000");
-    await wait(150);
-    ok((await text(train + " .stats")).includes("cars for 4,000"), "target");
-    await page.locator(train).getByLabel("Cargo").fill("Water");
-    await page.locator(train).getByLabel("Cargo").press("Tab");
-    ok((await text(train + " .stats")).includes("m³ per trip"), "fluid in m³");
+    const train = page.locator("section", { has: page.locator("h2", { hasText: /^Train$/ }) }).last(), read = () => train.locator(".read").textContent(), s0 = await read();
+    await field("Freight Cars").fill("8"); await wait(150);
+    ok((await read()) !== s0, "cars change it");
+    await field("Stations").fill("3");
+    await field("Driving, s a round trip").fill("240");
+    await page.getByLabel(/^Target/).fill("4000"); await wait(150);
+    ok((await read()).includes("4,000 /min takes"), "target: " + await read());
+    await pick(train.getByLabel("Cargo"), "Water");
+    ok((await train.locator(".facts").textContent()).includes("m³"), "fluid in m³");
     const s = await store("logistics");
     ok(s.cars === 8 && s.stops === 3 && s.travel === 240 && s.item === "Water", "saved");
   });
   await check("drones: distance, take-off time, batteries typed or estimated", async () => {
-    const drone = ".card:has(> h2:text-is('Drone'))";
-    await page.locator(drone).getByLabel("Distance between ports").fill("5");
-    await wait(150);
-    const est = await text(drone + " .stats");
-    await page.locator(drone).getByLabel("Batteries per round trip").fill("20");
-    await wait(150);
-    ok((await text(drone + " .stats")) !== est, "typed batteries");
-    await page.locator(drone).getByLabel("Batteries per round trip").fill("");
-    await wait(150);
-    ok((await text(drone + " .stats")) === est, "empty goes back to the estimate");
-    await page.locator(drone).getByLabel("Take-off and landing").fill("80");
+    const read = () => text(".second .read");
+    await field("Distance, km").fill("5"); await wait(150);
+    const est = await read();
+    ok(await page.locator(".est", { hasText: "by distance" }).isVisible(), "says it's an estimate");
+    await field("Batteries a trip").fill("20"); await wait(150);
+    ok((await read()) !== est, "typed batteries");
+    await field("Batteries a trip").fill(""); await wait(150);
+    ok((await read()) === est, "empty goes back to the estimate");
+    await field("Take-off and landing, s").fill("80");
     ok((await store("logistics")).overhead === 80, "saved");
   });
-  await check("sink: points, coupons, next prints, fluid warning, ranking filter", async () => {
+  await check("sink: points, coupons, next prints, items that score nothing, search by points", async () => {
     await go("sink", { fresh: true });
-    const p0 = await text(".stat.hi b");
-    await page.getByLabel("Rate for Computer").fill("10");
-    await wait(150);
-    ok((await text(".stat.hi b")) !== p0, "points follow the rate");
-    await field("Coupons printed").fill("5");
-    await wait(150);
-    ok((await text(".stats")).includes("points for coupon 6"), "next coupon");
-    await field("Points towards next").fill("100");
-    ok((await page.locator(".t tbody tr").first().textContent()).includes("#6"), "schedule from coupon 6");
-    await page.getByRole("button", { name: "Add item" }).click();
-    await page.getByLabel("Sink item 3").fill("Water");
-    await page.getByLabel("Sink item 3").press("Tab");
-    await wait(150);
-    ok(await page.getByText("Fluids score nothing").isVisible(), "fluid warning");
-    const r0 = await page.locator(".card:has(h2:text-is('Most points per item')) tbody tr").count();
-    await page.getByLabel("Filter the points list").fill("computer");
-    const r1 = await page.locator(".card:has(h2:text-is('Most points per item')) tbody tr").count();
-    ok(r0 === 25 && r1 > 0 && r1 < r0, `ranking filter ${r0} → ${r1}`);
+    const read = () => text(".answer .read"), p0 = await read();
+    await field("Computer, /min").fill("10"); await wait(150);
+    ok((await read()) !== p0, "points follow the rate");
+    await field("Coupons printed so far").fill("5"); await wait(150);
+    ok((await page.locator("#result .tbl tbody th").first().textContent()) === "6", "schedule from coupon 6");
+    const last = () => page.locator("#result .tbl tbody tr").last().textContent(), before = await last();
+    await field("Points towards the next").fill("1000"); await wait(150);
+    ok((await last()) !== before, "points so far bring it nearer");
+    ok((await store("sink")).progress === 1000, "and are saved");
+    await press("Add item");
+    await page.locator("dialog.pick input").fill("Water");
+    ok((await page.locator("dialog.pick [role=option]", { hasText: /^Water$/ }).count()) === 0, "a fluid can't go in");
+    await pick(page.locator("dialog.pick input"), "Cable");
+    ok((await store("sink")).list.length === 3, "Cable added");
+    await setStore("sink", { list: [{ item: "Water", rate: 5 }], printed: 0, progress: 0 });
+    await page.reload(); await wait(300);
+    ok(await page.getByText("no points, package it first").isVisible(), "a fluid saved before says why it scores nothing");
+    const rows = page.locator(".one .tbl tbody tr"), r0 = await rows.count();
+    await page.getByLabel("Search by points").fill("computer");
+    const r1 = await rows.count();
+    ok(r0 === 25 && r1 > 0 && r1 < r0, `search ${r0} to ${r1}`);
   });
   await check("no sideways scrolling on any tool", async () => {
-    for (const r of ["", "planner", "items/Computer", "compare/Computer", "milestones", "overclock", "extract", "power", "splitters", "logistics", "sink"]) {
+    for (const r of TOOLS) {
       await go(r);
       const [sw, iw] = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
-      ok(sw <= iw + 1, `${r || "home"} scrolls sideways (${sw} > ${iw})`);
+      ok(sw <= iw + 1, `${r} scrolls sideways (${sw} > ${iw})`);
     }
   });
-  await check("no script errors", async () => ok(errors.length === 0, errors.join(" | ")));
+  await check("no script errors, policy violations or outside requests", async () => { const csp = await seen.csp(); ok(!seen.errors.length && !seen.outside.length && !csp.length, [...seen.errors, ...seen.outside, ...csp].join(" | ")); });
   await ctx.close();
 }
 
-await browser.close();
-server.close();
+await close();
 const failed = results.filter((r) => r[1] === "FAIL");
-console.log(`\n${results.length - failed.length}/${results.length} checks passed${DESIGN ? " (with /design/)" : " (offline copy)"}`);
+console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
 process.exit(failed.length ? 1 : 0);

@@ -21,7 +21,7 @@ const view = $("view"), tabs = $("tabs");
 
 tabs.append(...TOOLS.map((t) => h("a", { href: "#/" + t.id, "data-id": t.id, text: t.tab })));
 
-let now = null, leave = null, tool = TOOLS[0];
+let now = null, leave = null, tool = TOOLS[0], focusLine = null; // a line Go to picked, focused once its page is up
 function route(again = false) {
   const raw = location.hash.replace(/^#\/?/, "");
   const [path, query = ""] = raw.split("?");
@@ -48,6 +48,7 @@ function route(again = false) {
   view.imageInfo = null;
   if (!same) scrollTo(0, 0);
   leave = tool.mount(view, args, new URLSearchParams(query)) ?? null;
+  if (focusLine) { const id = focusLine; focusLine = null; requestAnimationFrame(() => view.querySelector(`[data-line="${id}"]`)?.focus()); }
 }
 view.savePicture = async () => { const { openExport } = await import("./export.js"); openExport(tool, view); };
 
@@ -65,9 +66,8 @@ function goTo(from) {
   };
   const box = searchBox(find, (hash, r) => {
     dlg.close();
-    if (r.line) chooseLine(r.line);
+    if (r.line) { chooseLine(r.line); focusLine = r.line; }
     if (location.hash === hash || (r.line && tool.id === "planner")) route(true); else location.hash = hash;
-    if (r.line) requestAnimationFrame(() => view.querySelector(`[data-line="${r.line}"]`)?.focus());
   }, { open: true, placeholder: "Tool, line or item", label: "Tool, line or item", none: (t) => `Nothing here is called “${t}”.` });
   const dlg = h("dialog", { class: "goto", "aria-label": "Go to" }, box);
   dlg.addEventListener("pointerdown", (e) => { if (e.target === dlg) dlg.close(); });

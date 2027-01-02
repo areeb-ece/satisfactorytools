@@ -84,6 +84,8 @@ export function columns(nodes, nets) {
  * @param {object[]} nodes  { id, w, h, first?, last?, ins(n) → [[x, y]…], outs(n) → [[x, y]…],
  *   text?: { top, w } } — sizes of the whole block; ports are relative to its top left;
  *   `text` is the writing under the symbol, which tracks keep clear of
+ * `opts.memo`, a Map, keeps the order for the same sheet at another size; `opts.only` gives
+ * null for a size it can't fit
  * @param {object[]} nets  { id, from, rate, to: [{ key, node, rate }] }: one belt leaving a node
  */
 export function sheetLayout(nodes, nets, opts = {}) {
@@ -91,6 +93,11 @@ export function sheetLayout(nodes, nets, opts = {}) {
   const node = new Map(nodes.map((n) => [n.id, n]));
   const { col, back, count: nCols } = columns(nodes, nets);
   nets = nets.filter((n) => n.to.length);
+  if (O.only) { // asked for only if it fits: some sizes plainly can't, whatever the order
+    const tall = Array(nCols).fill(0), fat = Array(nCols).fill(0), least = Math.min(...(O.gaps ?? [O.gapY]));
+    for (const n of nodes) { const k = col.get(n.id); tall[k] += n.h + (tall[k] ? n.gap ?? least : 0); fat[k] = Math.max(fat[k], n.w); }
+    if (Math.max(...tall) > O.H - O.padT - O.padB || fat.reduce((a, b) => a + b, 0) + (nCols - 3) * O.gutter + O.x0 + O.right > O.W) return null;
+  }
 
   // ── lanes: items are nodes and the slots belts pass through
   const items = new Map(nodes.map((n) => [n.id, { id: n.id, col: col.get(n.id), h: n.h, node: n }]));
@@ -145,10 +152,10 @@ export function sheetLayout(nodes, nets, opts = {}) {
     }
     return n;
   };
-  const big = links.length > 900;
-  for (let k = 1; k < nCols; k++) sweep(k, up, "a");
-  let best = crossings(), keep = cols.map((c) => c.slice());
-  for (let it = 0; it < (big ? 4 : 12) && best > 0; it++) {
+  const big = links.length > 900, seen = O.memo?.get(nodes.map((n) => n.id).join());
+  if (!seen) for (let k = 1; k < nCols; k++) sweep(k, up, "a");
+  let best = seen ? seen.best : crossings(), keep = seen ? seen.keep.map((c) => c.slice()) : cols.map((c) => c.slice());
+  if (!seen) for (let it = 0; it < (big ? 4 : 12) && best > 0; it++) {
     if (it % 2) for (let k = 1; k < nCols; k++) sweep(k, up, "a");
     else for (let k = nCols - 2; k >= 0; k--) sweep(k, down, "b");
     if (!big) for (let round = 0, moved = true; moved && round < 6; round++) {
@@ -161,6 +168,7 @@ export function sheetLayout(nodes, nets, opts = {}) {
     const n = crossings();
     if (n < best) { best = n; keep = cols.map((c) => c.slice()); }
   }
+  if (!seen) O.memo?.set(nodes.map((n) => n.id).join(), { best, keep: keep.map((c) => c.slice()) });
   keep.forEach((c, k) => { cols[k] = c; reindex(k); });
 
   // ── ports, in the order the belts arrive and leave
