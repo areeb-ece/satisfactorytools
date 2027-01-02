@@ -488,3 +488,22 @@ test("a saved or shared plan of the wrong shape is refused or repaired, never ke
   assert.deepEqual(readPlan(mine, D), mine);
   assert.deepEqual(readPlan({ targets: [] }, D).targets, []);
 });
+
+test("planner: a limit on an ore is only a limit, not free ore", () => {
+  // With the alternates on, the cheapest Motor uses little iron. Saying "at most 5,000 iron"
+  // leaves room to spare, so the plan must stay the cheapest one.
+  const all = new Set(G.recipes.filter((r) => !G.isConversion(r)).map((r) => r.id));
+  const solids = (r) => r.raw.filter((x) => x.item !== "Water").reduce((t, x) => t + x.rate, 0);
+  for (const item of ["Motor", "ModularFrame"]) {
+    const free = plan({ targets: [{ item, rate: 10 }], recipes: all });
+    for (const ore of ["OreIron", "OreCopper"]) {
+      const capped = plan({ targets: [{ item, rate: 10 }], inputs: [{ item: ore, rate: 5000 }], recipes: all });
+      near(solids(capped), solids(free), 1e-4);
+    }
+  }
+  // A limit that does bind still binds, and something you already have is still used first.
+  const r = plan({ targets: [{ item: "Motor", rate: 10 }], inputs: [{ item: "OreIron", rate: 5 }], recipes: all });
+  assert.ok(r.status === "ok" && r.raw.find((x) => x.item === "OreIron").rate <= 5 + 1e-6);
+  const have = plan({ targets: [{ item: "IronPlate", rate: 20 }], inputs: [{ item: "IronIngot", rate: 12 }], recipes: G.defaultRecipes() });
+  near(have.raw.find((x) => x.item === "IronIngot").rate, 12);
+});

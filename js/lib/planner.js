@@ -42,7 +42,10 @@ export function plan({ targets, inputs = [], without = [], recipes, objective = 
   for (const inp of inputs) {
     if (!items[inp.item]) continue;
     const cap = inp.rate > 0 ? inp.rate : null;
-    supply.set(inp.item, { cap, weight: 0, kind: "input" });
+    // A rate on something dug up is a limit on it: it still counts like any other. Parts you
+    // have, and ore you have as much of as you need, cost nothing, so they're used first.
+    const weight = cap != null && supply.has(inp.item) ? supply.get(inp.item).weight : 0;
+    supply.set(inp.item, { cap, weight, kind: "input" });
   }
 
   // Walk back from the targets to every enabled recipe that could be involved.
