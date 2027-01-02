@@ -110,14 +110,16 @@ export const pickSource = (item, pick) => save("sources", { ...sourcePicks(), [i
 const ownKey = (tool) => tool + ".own";
 export function carry(tool, defaults, values) {
   const now = load(tool, defaults);
+  carried.add(tool);
   if (!ownOf(tool)) save(ownKey(tool), now);
   const next = { ...now, ...values };
   save(tool, next);
   return next;
 }
+export const carried = new Set(); // tools the plan has filled in while this page has been open
 export const ownOf = (tool) => { const v = load(ownKey(tool), { none: true }); return v.none ? null : v; };
 export const dropOwn = (tool) => drop(ownKey(tool));
-export function bringBack(tool) { const v = ownOf(tool); if (v) { save(tool, v); dropOwn(tool); } return v; }
+export function bringBack(tool) { const v = ownOf(tool); if (v) { save(tool, v); dropOwn(tool); carried.delete(tool); } return v; }
 
 /** Go to a tool's page, or open it again if it's the one on screen. */
 export function go(hash) {

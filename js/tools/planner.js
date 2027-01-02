@@ -6,7 +6,7 @@ import { recipes, recipeById, itemName, fmt, pct, isConversion, D, BELTS, perMin
 import { flowOf, lineId, mainItem, shares, beltFor, extraction, extractorsFor, byBuilding, machineCount, raised, scaledDown, thriftier } from "../lib/flow.js";
 import { DEFAULTS, savedPlan, storePlan, capOf, recipeSet, setRecipe, same, isExample, keepLast, lastPlan, dropLast, asked, solve, solveTook, chosenLine, chooseLine, sourcePicks, pickSource, planLink, decodePlan } from "../plan.js";
 import { readPlan } from "../lib/saved.js";
-import { Sheet, wideModel, tallModel, bankModel, WEIGHT, lineName, buildingName, plural } from "../sheet.js";
+import { Sheet, pannable, wideModel, tallModel, bankModel, WEIGHT, lineName, buildingName, plural } from "../sheet.js";
 import { openLine, openPower, openSink, openMiner, mineable, dividing } from "../open.js";
 
 const OBJECTIVE = [{ value: "resources", label: "raw resources" }, { value: "machines", label: "machines" }, { value: "power", label: "power" }];
@@ -457,16 +457,7 @@ export default {
     // ── panning and stepping the sheet ─────────────────────────────────────
     function panning(sheet) {
       const p = sheet.box;
-      let from = null;
-      p.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" && e.button === 0 && (p.scrollWidth > p.clientWidth + 1 || p.scrollHeight > p.clientHeight + 1)) from = [e.clientX, e.clientY, p.scrollLeft, p.scrollTop]; sheet.dragged = false; });
-      addEventListener("pointermove", (e) => {
-        if (!p.isConnected || !from) return;
-        const dx = e.clientX - from[0], dy = e.clientY - from[1];
-        if (!sheet.dragged && Math.hypot(dx, dy) < 5) return;
-        sheet.dragged = true; p.classList.add("drag");
-        p.scrollLeft = from[2] - dx; p.scrollTop = from[3] - dy;
-      });
-      addEventListener("pointerup", () => { from = null; p.classList.remove("drag"); setTimeout(() => (sheet.dragged = false)); });
+      pannable(p, sheet);
       let last = 0;
       p.addEventListener("wheel", (e) => {
         if (!e.ctrlKey && !e.metaKey) return;

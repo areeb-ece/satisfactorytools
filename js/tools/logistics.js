@@ -1,66 +1,48 @@
-// Train & drone throughput.
-import { h, clear, load, save, num, itemPicker, stat, card, toolHead, field, sum } from "../ui.js";
-import { itemName, fmt, unit, isLiquid } from "../lib/game.js";
-import { train, carsFor, drone, droneBatteries, carLoad, CAR_STACKS, CAR_FLUID, TRANSFER, DRONE_SLOTS, DRONE_SPEED } from "../lib/logistics.js";
+// Train & drone: what each delivers a minute, and what a target needs.
+import { h, load, save, num, itemBox, field, sum, staleTag, markStale, perMin } from "../ui.js";
+import { itemName, fmt, isLiquid, items } from "../lib/game.js";
+import { train, carsFor, drone, droneBatteries, TRANSFER } from "../lib/logistics.js";
+import { TOOL_DEFAULTS, tidy } from "../open.js";
+import { linesRail, planItems, lineOf, backs, facts, savePic, layout3 } from "../shape.js";
 
 const KEY = "logistics";
+const big = (n, unit, dp = 2) => h("span", null, h("b", { text: fmt(n, dp) }), h("span", { class: "u", text: unit }));
+const fact = (n, unit, dp = 2) => h("span", { class: "n" }, h("b", { text: fmt(n, dp) }), " ", h("span", { class: "u", text: unit }));
 
 export default {
-  id: "logistics",
-  title: "Train & drone throughput",
-  short: "Trains & drones",
-  tagline: "freight per minute",
-  group: "Logistics",
-  color: 0,
-  blurb: "What a train delivers per minute for its round trip and Freight Cars, how many cars a target needs, and the same for a drone between two ports, with its battery use.",
+  id: "logistics", tab: "Trains", title: "Train & drone",
   mount(view) {
-    const st = load(KEY, { item: "IronPlate", cars: 4, travel: 180, stops: 2, target: 2000, dItem: "Computer", km: 2, overhead: 50, batteries: null });
+    const st = load(KEY, TOOL_DEFAULTS[KEY]);
+    for (const k of ["item", "dItem"]) if (!items[st[k]]) st[k] = TOOL_DEFAULTS[KEY][k];
     const persist = () => save(KEY, st);
-    const tOut = h("div", { class: "stack", "data-results": "" }), dOut = h("div", { class: "stack", "data-results": "" });
-    const unitBox = h("span");
-
-    function runTrain() {
-      persist();
-      clear(tOut);
-      if (!st.item) return;
-      const t = train(st);
-      const need = carsFor({ ...st, target: st.target });
-      tOut.append(h("div", { class: "stats" },
-        stat(fmt(t.rate) + " " + unit(st.item), "delivered", true),
-        stat(fmt(t.round, 1) + " s", "round trip with transfers"),
-        stat(fmt(t.load), (isLiquid(st.item) ? "m³" : "items") + " per trip"),
-        stat(String(need.cars), `cars for ${fmt(st.target)} ${unit(st.item)}`)),
-        h("p", { class: "sd-hint tiny", text: `A Freight Car holds ${CAR_STACKS} stacks (${fmt(carLoad(st.item))} ${itemName(st.item)}) or ${fmt(CAR_FLUID)} m³ of fluid. Each stop adds a ${TRANSFER} s platform transfer. Platforms also limit throughput: they load and unload through their belts or pipes.` }));
+    const tOut = h("div", { "data-results": "" }), dOut = h("div", { "data-results": "" }), tRead = h("div", { class: "read", "data-results": "" }), dRead = h("div", { class: "read", "data-results": "" }), pm = h("span"), bat = h("span", { class: "est u" });
+    const target = num(st.target, (v) => { st.target = v; edit(); }, { zero: true });
+    const back = backs(KEY, (o) => `${itemName(o.item)}, ${fmt(o.target)} ${perMin(o.item)}`, () => { const L = lineOf(st.item), r = L && tidy(L.out[0][1]); return L && Math.abs(r - st.target) > 1e-6 ? { text: `Back to the plan’s ${fmt(r)} ${perMin(st.item)}`, run: () => { st.target = r; target.show(r); persist(); run(); } } : null; });
+    const edit = () => { persist(); back.edited(); run(); };
+    function run() {
+      const t = train(st), need = carsFor({ ...st, target: st.target }), u = perMin(st.item);
+      pm.textContent = u;
+      tRead.replaceChildren(staleTag("Last valid answer"), h("span", { class: "totals" }, big(t.rate, u)), st.target ? h("span", { class: "would" }, `${fmt(st.target)} `, h("span", { class: "u", text: u }), ` takes ${fmt(need.cars, 0)} Freight Car${need.cars === 1 ? "" : "s"}`) : "");
+      tOut.replaceChildren(facts([["Round trip", fact(t.round, "s", 1)], ["Each trip", fact(t.load, isLiquid(st.item) ? "m³" : itemName(st.item))], ["Loading at each station", fact(TRANSFER, "s")]]));
+      const n = st.batteries ?? droneBatteries(st.km), d = drone({ item: st.dItem, km: st.km, overhead: st.overhead, batteries: n });
+      bat.textContent = st.batteries == null ? `About ${fmt(n, 1)}, by distance` : "";
+      dRead.replaceChildren(staleTag("Last valid answer"), h("span", { class: "totals" }, big(d.rate, perMin(st.dItem)), big(d.batteries, "Batteries /min")));
+      dOut.replaceChildren(facts([["Round trip", fact(d.round, "s", 1)], ["Each trip", fact(d.load, itemName(st.dItem))]]));
+      view.imageInfo = () => ({ title: `${itemName(st.item)} by train, ${fmt(t.rate)} ${u}`, sub: `${st.cars} Freight Car${st.cars === 1 ? "" : "s"}, ${st.stops} stations, ${fmt(st.travel)} s driving`, tables: [], rows: [["Round trip", fmt(t.round, 1) + " s"], ["Each trip", fmt(t.load) + (isLiquid(st.item) ? " m³" : " " + itemName(st.item))], ...(st.target ? [[`Cars for ${fmt(st.target)} ${u}`, fmt(need.cars, 0)]] : []),
+        [`${itemName(st.dItem)} by drone, ${fmt(st.km)} km`, `${fmt(d.rate)} ${perMin(st.dItem)}`], ["Batteries", `${fmt(d.batteries)} /min`]] });
+      back.show();
+      markStale();
     }
-    function runDrone() {
-      persist();
-      clear(dOut);
-      if (!st.dItem) return;
-      const bat = st.batteries ?? droneBatteries(st.km);
-      const d = drone({ item: st.dItem, km: st.km, overhead: st.overhead, batteries: bat });
-      dOut.append(h("div", { class: "stats" },
-        stat(fmt(d.rate) + "/min", itemName(st.dItem) + " delivered", true),
-        stat(fmt(d.round, 1) + " s", "round trip"),
-        stat(fmt(d.batteries, 2) + "/min", "Batteries")),
-        h("p", { class: "sd-hint tiny", text: `${DRONE_SLOTS} stacks per trip (${fmt(d.load)} ${itemName(st.dItem)}), ${DRONE_SPEED} m/s on Batteries. Fuel per trip defaults to 4 + 1 per km, a community figure; the Drone Port shows the real numbers after the first round trip.` }));
-    }
-    view.append(toolHead(this), h("div", { class: "tgrid two-up" },
-      sum(card("Train",
-        field("Cargo", itemPicker(st.item, (id) => { st.item = id; runTrain(); }, { kind: "all" })),
-        h("div", { class: "two" },
-          num("Freight Cars", st.cars, (v) => { st.cars = Math.max(1, Math.round(v || 1)); runTrain(); }, { min: 1, step: 1 }),
-          num("Stations per trip", st.stops, (v) => { st.stops = Math.max(1, Math.round(v || 2)); runTrain(); }, { min: 1, step: 1 })),
-        num("Driving time, round trip", st.travel, (v) => { st.travel = v || 0; runTrain(); }, { unit: "s", hint: "Time the train spends moving; time it once in-game." }),
-        num("Target", st.target, (v) => { st.target = v || 0; runTrain(); }, { unit: "/min" }),
-        tOut)),
-      sum(card("Drone",
-        field("Cargo", itemPicker(st.dItem, (id) => { st.dItem = id; runDrone(); }, { kind: "all" })),
-        h("div", { class: "two" },
-          num("Distance between ports", st.km, (v) => { st.km = v || 0; runDrone(); }, { unit: "km" }),
-          num("Take-off and landing", st.overhead, (v) => { st.overhead = v ?? 0; runDrone(); }, { unit: "s/trip" })),
-        num("Batteries per round trip", st.batteries, (v) => { st.batteries = v; runDrone(); }, { placeholder: "estimate", hint: "Leave empty to estimate from the distance." }),
-        dOut))));
-    runTrain();
-    runDrone();
+    const batteries = field("Batteries a trip", num(st.batteries, (v) => { st.batteries = v; persist(); run(); }, { optional: true, zero: true, placeholder: "estimate" }));
+    batteries.append(bat);
+    const left = sum(h("section", null, h("h2", { text: "Train" }), tRead, h("div", { class: "form" },
+      field("Cargo", itemBox(st.item, (id) => { st.item = id; edit(); }, { kind: "all", lead: planItems }), { cls: "wide" }), field("Target", target),
+      field("Freight Cars", num(st.cars, (v) => { st.cars = v; persist(); run(); }, { min: 1, int: true, above: null })), field("Driving, s a round trip", num(st.travel, (v) => { st.travel = v; persist(); run(); }, { zero: true })), field("Stations", num(st.stops, (v) => { st.stops = v; persist(); run(); }, { min: 1, int: true, above: null })), back), tOut));
+    left.querySelector(".fl:nth-child(2) label").append(", ", pm);
+    const right = sum(h("section", { class: "second" }, h("h2", { text: "Drone" }), dRead, h("div", { class: "form" },
+      field("Cargo", itemBox(st.dItem, (id) => { st.dItem = id; persist(); run(); }, { kind: "all", lead: planItems }), { cls: "wide" }), field("Distance, km", num(st.km, (v) => { st.km = v; persist(); run(); }, { zero: true })),
+      field("Take-off and landing, s", num(st.overhead, (v) => { st.overhead = v; persist(); run(); }, { zero: true })), batteries), dOut));
+    view.append(layout3(linesRail(KEY, { on: (L) => L.recipe.out[0][0] === st.item && Math.abs(L.out[0][1] - st.target) < 1e-5 }), [left, right, savePic(view)], null));
+    run();
   },
 };

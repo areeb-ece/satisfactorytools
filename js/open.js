@@ -1,8 +1,8 @@
 // What each tool starts with, and what "Open in" carries to it from the plan.
-import { btn } from "./ui.js";
-import { carry, go, ownOf, bringBack, chooseLine, savedPlan } from "./plan.js";
+import { say } from "./ui.js";
+import { carry, go, bringBack, chooseLine, savedPlan, current, swapRecipe, addProduct } from "./plan.js";
 import { shares, mainItem, extraction } from "./lib/flow.js";
-import { items, recipesMaking, BELTS, D } from "./lib/game.js";
+import { items, itemName, recipeById, BELTS, D } from "./lib/game.js";
 
 export const TOOL_DEFAULTS = {
   overclock: { item: "Motor", recipe: "Motor", target: 30, sloops: 0, clock: 100 },
@@ -10,8 +10,8 @@ export const TOOL_DEFAULTS = {
   power: { mode: "target", target: 1500, clock: 100, use: "GeneratorFuel|LiquidFuel", supply: 120, geo: { impure: 0, normal: 0, pure: 0 } },
   splitters: { item: "IronIngot", ins: [{ label: "Smelters A", rate: 240 }, { label: "Smelters B", rate: 135 }], outs: [{ label: "Plates", rate: 180 }, { label: "Rods", rate: 120 }, { label: "Out", rate: 75 }] },
   compare: { item: "Computer", rate: 10, base: "standard" },
-  logistics: { item: "IronPlate", cars: 2, travel: 240, stops: 2, target: 0, dItem: "Computer", km: 3, overhead: 40, batteries: 7 },
-  sink: { list: [{ item: "ModularFrame", rate: 10 }], printed: 0, progress: 0 },
+  logistics: { item: "IronPlate", cars: 4, travel: 180, stops: 2, target: 2000, dItem: "Computer", km: 2, overhead: 50, batteries: null },
+  sink: { list: [{ item: "ModularFrameHeavy", rate: 2 }, { item: "Computer", rate: 2.5 }], printed: 0, progress: 0 },
 };
 /** Floats from the solver, tidied to what a box can show. */
 export const tidy = (n) => Math.round(n * 1e6) / 1e6;
@@ -46,9 +46,23 @@ export function openMiner(item, rate, pick) {
 /** Resources in a plan that something digs up, most first. */
 export const mineable = (res) => res.raw.filter((r) => D.resources.includes(r.item)).sort((a, b) => b.rate - a.rate);
 
-/** "Back to your own: Motor, 30 /min", while the tool's own inputs are set aside. */
-export function ownButton(tool, describe) {
-  const own = ownOf(tool);
-  return own ? btn("Back to your own" + (describe ? ": " + describe(own) : ""), () => { bringBack(tool); dispatchEvent(new Event("reopen")); }, { kind: "text", cls: "own" }) : null;
+/** Goes back to what a tool held before the plan filled it in. */
+export function takeBack(tool) { bringBack(tool); dispatchEvent(new Event("reopen")); }
+
+/** Use a recipe in the plan and no other for its item, and say so, with Undo. */
+export function useRecipe(r, item, rate) {
+  const undo = swapRecipe(r.id, item, rate);
+  say(`Now using ${r.name}.`, { label: "Undo", run: () => { undo(); dispatchEvent(new Event("reopen")); } });
 }
-export const machineMade = (id) => recipesMaking(id).length > 0;
+/** To the planner with an item: its line if the plan makes it, or added as a product. */
+export function toPlanner(item, rate, recipe) {
+  const { res } = current(), L = res?.lines.find((l) => l.recipe.id === recipe) ?? null, made = res?.lines.some((l) => mainItem(l) === item);
+  let undo = null, text = "";
+  if (!L) {
+    undo = made && recipe ? swapRecipe(recipe, item, rate) : recipe && recipeById[recipe]?.alt ? swapRecipe(recipe, item, rate) : addProduct(item, rate);
+    text = made ? `Now using ${recipeById[recipe].name}.` : `${itemName(item)} added to the plan.`;
+  }
+  chooseLine(recipe ?? res?.lines.find((l) => mainItem(l) === item)?.recipe.id);
+  go("#/planner");
+  if (undo) say(text, { label: "Undo", run: () => { undo(); dispatchEvent(new Event("reopen")); } });
+}

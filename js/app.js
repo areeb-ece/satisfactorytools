@@ -5,10 +5,17 @@ import { h, clear, load, save, searchBox, search, WIDE } from "./ui.js";
 import { current, chooseLine } from "./plan.js";
 import { itemName } from "./lib/game.js";
 import planner from "./tools/planner.js";
+import splitters from "./tools/splitters.js";
+import overclock from "./tools/overclock.js";
+import extract from "./tools/extract.js";
+import power from "./tools/power.js";
+import items from "./tools/items.js";
+import compare from "./tools/compare.js";
+import milestones from "./tools/milestones.js";
+import logistics from "./tools/logistics.js";
+import sink from "./tools/sink.js";
 
-// The tools still to be moved to this design have only their tab for now.
-const soon = (id, tab, title) => ({ id, tab, title, mount() {} });
-const TOOLS = [planner, soon("splitters", "Splitter", "Belt splitter & merger"), soon("overclock", "Overclock", "Overclock & Somersloop"), soon("extract", "Miner", "Miner & node"), soon("power", "Power", "Power plant"), soon("items", "Items", "Recipes & items"), soon("compare", "Alternates", "Alternate recipes"), soon("milestones", "Milestones", "Milestone shopping list"), soon("logistics", "Trains", "Train & drone"), soon("sink", "Sink", "AWESOME Sink")];
+const TOOLS = [planner, splitters, overclock, extract, power, items, compare, milestones, logistics, sink];
 const $ = (id) => document.getElementById(id);
 const view = $("view"), tabs = $("tabs");
 

@@ -185,22 +185,23 @@ function tallOps(m, marks) {
   };
   const labels = [];
   for (const pass of [0, 1, 2]) for (const l of m.lanes) {
-    const r = rowAt.get(l.net.from), item = l.net.item, on = l.turns.map((t) => marks.key(t.key)), top = Math.max(...on), xo = m.xs + 14 + l.k * 14;
+    const r = rowAt.get(l.net.from), item = l.net.item, on = l.turns.map((t) => marks.key(t.key)), top = Math.max(...on), xo = m.xs + (m.out0 ?? 14) + l.k * (m.outStep ?? 14);
     const draw = (d, rate, state, o) => { const b = beltOps(d, item, rate, m.cap, state, { scale: W85, ...o }); out.push(...b.under, ...b.over); return b; };
     if (top === pass) {
       const lit = l.turns.filter((t, i) => on[i] === top), rate = lit.reduce((t, x) => t + x.rate, 0), ys = [l.outY, ...lit.map((t) => t.y)];
       if (top && lit.length < l.turns.length) draw(`M${l.x} ${l.y0}V${l.y1}`, 1, 0);
-      draw(`M${xo} ${r.y + (r.src ? m.sh * 0.62 : m.sh - 2)}V${l.outY}` + hops(l.x, xo, l.outY, l) + `M${l.x} ${Math.min(...ys)}V${Math.max(...ys)}`, rate, top);
+      draw(`M${xo} ${r.start ?? r.y + (r.src ? m.sh * 0.62 : m.sh - 2)}V${l.outY}` + hops(l.x, xo, l.outY, l) + `M${l.x} ${Math.min(...ys)}V${Math.max(...ys)}`, rate, top);
     }
     l.turns.forEach((t, i) => {
       if (on[i] !== pass) return;
-      const row = rowAt.get(t.node), sym = symbolOf(row.sym), ins = sym.ins(4), xe = m.xs + (ins[0]?.[0] ?? 2) * m.z;
+      const row = rowAt.get(t.node), ins = m.inX ? [[0]] : symbolOf(row.sym).ins(4), xe = m.xs + (m.inX ?? (ins[0]?.[0] ?? 2) * m.z);
       const b = draw(hops(l.x, xe - 9, t.y, l), t.rate, pass, { loop: t.y < l.outY - 1 });
       out.push(head(xe, t.y, Math.min(b.w, 4), pass ? "belt" : "edge"));
-      labels.push({ t: "text", x: m.xs - 11, y: t.y - 5, text: fmt(t.rate), size: 12, weight: pass === 2 ? 700 : 600, color: pass ? "ink" : "ink-2", anchor: "end", halo: m.chosen === t.node ? "near" : "enamel" });
+      labels.push({ t: "text", x: m.xs - 11, y: t.y - 5, text: fmt(t.rate, m.dp ?? 2), size: 12, weight: pass === 2 ? 700 : 600, color: pass ? "ink" : "ink-2", anchor: "end", halo: m.chosen === t.node ? "near" : "enamel" });
     });
   }
   out.push(...labels);
+  for (const r of m.rows) if (r.bar) out.push(line(`M${m.xs} ${r.y + r.bar[0]}V${r.y + r.bar[1]}`, "belt", 2));
   for (const s of m.short) { const r = rowAt.get("src:" + s.item); if (r) { const y = r.y + m.sh + 3; out.push(line(`M${m.xs + 6} ${y}H${m.xs + 22}`, "bad", 3.5), line(`M${m.xs + 6} ${y + 6}H${m.xs + 22}`, "bad", 3.5)); } }
   return out;
 }
@@ -393,5 +394,22 @@ export class Sheet {
   focusLine(id) { const el = [...this.plates.values()].find((x) => x.dataset.line === id && x.matches("button")); el?.focus({ preventScroll: true }); return el; }
   plateOf(id) { return this.plates.get("m:" + id) ?? null; }
   destroy() { cancelAnimationFrame(this.raf); clear(this.box); }
+}
+/** Drag a sheet that's larger than its box. Returns what says whether a press was a drag. */
+export function pannable(p, state = {}) {
+  let from = null;
+  p.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" && e.button === 0 && (p.scrollWidth > p.clientWidth + 1 || p.scrollHeight > p.clientHeight + 1)) from = [e.clientX, e.clientY, p.scrollLeft, p.scrollTop]; state.dragged = false; });
+  const move = (e) => {
+    if (!p.isConnected) { removeEventListener("pointermove", move); removeEventListener("pointerup", up); return; }
+    if (!from) return;
+    const dx = e.clientX - from[0], dy = e.clientY - from[1];
+    if (!state.dragged && Math.hypot(dx, dy) < 5) return;
+    state.dragged = true; p.classList.add("drag");
+    p.scrollLeft = from[2] - dx; p.scrollTop = from[3] - dy;
+  };
+  const up = () => { if (!from) return; from = null; p.classList.remove("drag"); setTimeout(() => (state.dragged = false)); };
+  addEventListener("pointermove", move);
+  addEventListener("pointerup", up);
+  return state;
 }
 export { nameOf as lineName, building as buildingName };
