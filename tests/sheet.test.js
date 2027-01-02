@@ -5,7 +5,7 @@ import fs from "node:fs";
 import * as G from "../js/lib/game.js";
 import { plan } from "../js/lib/planner.js";
 import { flowOf, lineId, trace, shares, beltFor, extraction, evaluate, raised, scaledDown, thriftier, byBuilding, machineCount } from "../js/lib/flow.js";
-import { tallLayout, segPath } from "../js/lib/sheetlayout.js";
+import { sheetLayout, tallLayout, segPath } from "../js/lib/sheetlayout.js";
 import { SYMBOLS, symbolOf, countSize } from "../js/lib/symbols.js";
 import { build, drawn, steps, fraction, GROUP_PAST } from "../js/split.js";
 
@@ -153,4 +153,21 @@ test("belt names say how many it takes", () => {
 test("the font inside saved SVGs is the page's own (npm run font after changing it)", async () => {
   const file = fs.readFileSync(new URL("../assets/fonts/encode-sans-latin-standard-normal.woff2", import.meta.url));
   assert.ok((await import("../js/font.js")).default === file.toString("base64"));
+});
+
+test("belts: one that runs straight across has no step in it", () => {
+  // The symbols' own ports fall between pixels at the sheet's sizes.
+  const at = (x, ys, h) => () => ys.map((y) => [x, y * h]);
+  for (const h of [57.5, 67.5, 73.4]) {
+    const nodes = [{ id: "s", first: true, w: 0, h: 120, outs: () => [[0, 93.5]] },
+      { id: "a", w: 100, h, ins: at(0, [0.68], h), outs: at(100, [0.68], h) },
+      { id: "b", w: 100, h, ins: at(0, [0.27, 0.73], h), outs: at(100, [0.5], h) },
+      { id: "c", w: 100, h, ins: at(0, [0.68], h), outs: at(100, [0.68], h) },
+      { id: "o", last: true, w: 0, h: 70, ins: () => [[0, 34.5]] }];
+    const net = (from, ...to) => ({ from, to: to.map((node) => ({ node, key: from + node, rate: 10 })) });
+    const L = sheetLayout(nodes, [net("s", "a", "c"), net("a", "b"), net("c", "b"), net("b", "o")], { W: 1200, H: 500, width: (t) => t.length * 8 });
+    const steps = L.segs.filter((s) => s.x1 === s.x2 && Math.abs(s.y1 - s.y2) < 3);
+    assert.deepEqual(steps.map((s) => [s.net.from, s.y1, s.y2]), [], `symbols ${h} high`);
+    assert.ok(L.segs.every((s) => s.x1 === s.x2 || s.y1 === s.y2));
+  }
 });

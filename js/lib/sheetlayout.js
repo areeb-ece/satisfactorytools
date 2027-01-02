@@ -172,15 +172,17 @@ export function sheetLayout(nodes, nets, opts = {}) {
   keep.forEach((c, k) => { cols[k] = c; reindex(k); });
 
   // ── ports, in the order the belts arrive and leave
+  // Whole pixels, like the places they're added to, so a belt between two level ports has no step.
+  const whole = (ports) => ports.map(([x, y]) => [x, Math.round(y)]);
   const inPort = new Map(), outPort = new Map(); // target key → [x, y]; net → [x, y]
   for (const n of nodes) {
     const ins = up.get(n.id).flatMap((l) => l.keys.map((key) => [key, idx.get(l.a)]));
     for (const net of nets) for (const t of net.loops) if (t.node === n.id) ins.push([t.key, Infinity]);
     ins.sort((a, b) => a[1] - b[1]);
-    const p = n.ins ? n.ins(ins.length) : [];
+    const p = whole(n.ins ? n.ins(ins.length) : []);
     ins.forEach(([key], i) => inPort.set(key, p[Math.min(i, p.length - 1)]));
     const outs = nets.filter((net) => net.from === n.id).map((net) => { const ls = down.get(n.id).filter((l) => l.net === net); return [net, ls.length ? mean(ls.map((l) => idx.get(l.b))) : Infinity]; }).sort((a, b) => a[1] - b[1]);
-    const q = n.outs ? n.outs(outs.length) : [];
+    const q = whole(n.outs ? n.outs(outs.length) : []);
     outs.forEach(([net], i) => outPort.set(net, q[Math.min(i, q.length - 1)]));
   }
   const aOff = (l) => (items.get(l.a).node ? outPort.get(l.net)[1] : O.laneH / 2);
@@ -248,7 +250,7 @@ export function sheetLayout(nodes, nets, opts = {}) {
   const { Y, top, bot } = fitted;
   const H = Math.max(O.H, Math.ceil(bot - top + O.padT + O.padB + busH));
   const shift = O.padT + Math.max(0, (H - O.padT - O.padB - busH - (bot - top)) / 2) - top;
-  for (const [id, y] of Y) Y.set(id, Math.round(y + shift));
+  for (const [id, y] of Y) Y.set(id, Math.round(y + shift + 1e-6));
   const floor = Math.round(bot + shift);
 
   // ── tracks: what turns in the gap after each column
